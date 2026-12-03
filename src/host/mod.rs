@@ -1,12 +1,13 @@
 //! The Sol host: three panel windows, their hotkeys, plugin loading, and
 //! summon / dismiss with focus returned to the app underneath.
 //!
-//! Places (PRD H3): a full-height **left sidebar** that never hides — dismissing
-//! collapses it to a narrow strip of plugin icons — and two **center bars**,
-//! top and bottom, that show and hide.
+//! Places (PRD H3): a full-height **left sidebar** and two **center bars**, top
+//! and bottom, each summoned and dismissed by its own hotkey. Plus a normal
+//! **main window** (`ui/main/`, JS) with Settings and a page per plugin;
+//! closing it leaves Sol running, and `sol` / `sol://app/show` reopens it.
 //!
-//! - `panel.rs`: a panel window's root view (header, strip, resize handles).
-//! - `scratchpad.rs`: the Rust scratchpad plugin.
+//! - `panel.rs`: a panel window's root view (header, resize handles).
+//! - `scratchpad.rs`: the scratchpad text store and the Rust scratchpad plugin.
 //! - `module.rs`: the `sol` JS module for plugins.
 //! - `control.rs`, `control_client.rs`: `sol://` URLs and the control pipe.
 //! - this file: state, settings, the command queue, summon / dismiss.
@@ -29,8 +30,8 @@ use std::{
 use gpui_shell::{
     ShellRoot, ShellRuntime,
     gpui::{
-        AnyView, AnyWindowHandle, App, AppContext as _, AsyncApp, Bounds, Entity, WindowBackgroundAppearance,
-        WindowBounds, WindowKind, WindowOptions, px, size,
+        AnyView, AnyWindowHandle, App, AppContext as _, AsyncApp, Bounds, Entity, TitlebarOptions,
+        WindowBackgroundAppearance, WindowBounds, WindowKind, WindowOptions, point, px, size,
     },
     plugin::PluginManager,
 };
@@ -45,10 +46,10 @@ use crate::{
 pub use control::unregister_scheme;
 use panel::PanelRoot;
 use scratchpad::Scratchpad;
+pub use scratchpad::{SharedStore, Store};
 
 /// Default sizes, logical px.
 pub const SIDE_WIDTH: f32 = 380.;
-pub const STRIP_WIDTH: f32 = 40.;
 pub const CENTER_WIDTH: f32 = 420.;
 pub const CENTER_HEIGHT: f32 = 220.;
 pub const MIN_WIDTH: f32 = 240.;
@@ -95,7 +96,7 @@ impl Place {
             _ => None,
         }
     }
-    /// The left sidebar: full height, sized by width only, collapses to a strip.
+    /// The left sidebar: full height, sized by width only.
     pub fn is_side(self) -> bool {
         self == Place::Left
     }
@@ -120,8 +121,6 @@ pub enum Source {
 pub struct PluginInfo {
     pub id: String,
     pub name: String,
-    /// Shown in the collapsed strip. One or two characters.
-    pub icon: String,
     pub source: Source,
     /// The panel it shows in.
     pub place: Place,
@@ -150,10 +149,6 @@ fn declared_places(meta: &Value) -> Option<Vec<Place>> {
     (!places.is_empty()).then_some(places)
 }
 
-fn default_icon(name: &str) -> String {
-    name.chars().next().map(|c| c.to_uppercase().to_string()).unwrap_or_else(|| "?".into())
-}
-
 /// What a panel was summoned over: an app, or another panel.
 #[derive(Clone, Debug)]
 pub struct Previous {
@@ -169,7 +164,7 @@ pub struct Previous {
 #[derive(Clone, Debug)]
 pub struct Panel {
     pub place: Place,
-    /// Off: the hotkey is ignored and the panel (and the strip) stay hidden.
+    /// Off: the hotkey is ignored and the panel stays hidden.
     pub enabled: bool,
     /// Sidebar: from the left edge. Center bars are centered, so unused.
     pub margin_x: f32,
@@ -180,17 +175,14 @@ pub struct Panel {
     /// Center bars only (the sidebar is full height).
     pub height: f32,
     pub active: String,
-    /// Center bars: visible. Sidebar: expanded (collapsed = the strip).
     pub shown: bool,
-    /// The sidebar's strip, hidden while a fullscreen app is in front.
-    pub strip_hidden: bool,
     pub hwnd: Option<NativeHandle>,
     pub previous: Option<Previous>,
     /// The chord from settings, if any (otherwise `Place::default_hotkeys`).
     pub hotkey_setting: Option<String>,
     /// The chord actually registered.
     pub hotkey: Option<String>,
-    /// Why no chord is registered; shown in the panel and the strip.
+    /// Why no chord is registered; shown in the panel header and Settings.
     pub hotkey_error: Option<String>,
 }
 
@@ -205,18 +197,12 @@ impl Panel {
             height: CENTER_HEIGHT,
             active: String::new(),
             shown: false,
-            strip_hidden: false,
             hwnd: None,
             previous: None,
             hotkey_setting: None,
             hotkey: None,
             hotkey_error: None,
         }
-    }
-
-    /// The left sidebar while collapsed.
-    pub fn is_strip(&self) -> bool {
-        self.place.is_side() && !self.shown
     }
 
     pub fn apply_dock(&self) {
@@ -234,8 +220,7 @@ impl Panel {
         let (mx, my) = (px(self.margin_x), px(self.margin_y));
         match self.place {
             Place::Left => {
-                let width = if self.shown { self.width } else { STRIP_WIDTH };
-                let w = px(width).min(aw - mx);
+                let w = px(self.width).min(aw - mx);
                 let h = (ah - 2 * my).max(px(MIN_HEIGHT));
                 let left = a.left + mx;
                 win::Rect { left, top: a.top + my, right: left + w, bottom: a.top + my + h }
@@ -266,6 +251,8 @@ impl Panel {
             "active": self.active,
             "width": self.width,
             "height": self.height,
+            "margin_x": self.margin_x,
+            "margin_y": self.margin_y,
         })
     }
 }
@@ -287,6 +274,14 @@ pub enum Command {
         width: f32,
         height: f32,
     },
+    /// Logical px: `margin_x` from the sidebar's edge, `margin_y` from the top and bottom.
+    SetMargins {
+        place: Place,
+        margin_x: f32,
+        margin_y: f32,
+    },
+    /// Opens the main window, or brings it to the front.
+    ShowMain,
     Quit,
 }
 
@@ -312,13 +307,22 @@ fn settings_path() -> PathBuf {
     data_dir().join("settings.json")
 }
 
-/// `plugins/` next to the exe when packaged, else the crate's (development).
-fn plugins_dir() -> PathBuf {
+/// `<name>/` next to the exe when packaged, else the crate's (development).
+fn resource_dir(name: &str) -> PathBuf {
     std::env::current_exe()
         .ok()
-        .and_then(|exe| exe.parent().map(|dir| dir.join("plugins")))
+        .and_then(|exe| exe.parent().map(|dir| dir.join(name)))
         .filter(|dir| dir.is_dir())
-        .unwrap_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("plugins"))
+        .unwrap_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(name))
+}
+
+fn plugins_dir() -> PathBuf {
+    resource_dir("plugins")
+}
+
+/// The main window's script app.
+fn main_ui_dir() -> PathBuf {
+    resource_dir("ui").join("main")
 }
 
 impl SolState {
@@ -329,7 +333,6 @@ impl SolState {
                 PluginInfo {
                     id: SCRATCHPAD.into(),
                     name: "Scratchpad".into(),
-                    icon: "S".into(),
                     source: Source::Rust,
                     place: Place::Left,
                     // A note wants the full height.
@@ -342,7 +345,6 @@ impl SolState {
                 PluginInfo {
                     id: "pomodoro".into(),
                     name: "Pomodoro".into(),
-                    icon: pomodoro["icon"].as_str().map_or_else(|| "P".into(), str::to_string),
                     source: Source::Js,
                     place: Place::Top,
                     places: declared_places(&pomodoro).unwrap_or_else(|| Place::ALL.to_vec()),
@@ -505,9 +507,28 @@ pub struct PanelHost {
 /// Everything the main-thread loops need.
 pub struct Host {
     pub state: Shared,
+    store: SharedStore,
     runtime: Rc<ShellRuntime>,
     manager: RefCell<PluginManager>,
     pub panels: [PanelHost; 3],
+    /// The main window, while it is open.
+    main: RefCell<Option<AnyWindowHandle>>,
+}
+
+fn main_window_options(cx: &App) -> WindowOptions {
+    WindowOptions {
+        window_bounds: Some(WindowBounds::Windowed(Bounds::centered(None, size(px(960.), px(640.)), cx))),
+        // The system title bar is hidden on Windows and macOS; the script draws
+        // its own (drag strip + caption buttons).
+        titlebar: Some(TitlebarOptions {
+            title: Some("Sol".into()),
+            appears_transparent: cfg!(any(windows, target_os = "macos")),
+            traffic_light_position: cfg!(target_os = "macos").then(|| point(px(12.), px(12.))),
+        }),
+        window_min_size: Some(size(px(640.), px(420.))),
+        app_id: Some("danjolabs-sol".into()),
+        ..Default::default()
+    }
 }
 
 fn panel_options(cx: &App) -> WindowOptions {
@@ -527,11 +548,21 @@ fn panel_options(cx: &App) -> WindowOptions {
     }
 }
 
-/// Opens the (hidden) panel windows, shows the sidebar's strip, loads the
-/// enabled plugins, registers the hotkeys, serves the control pipe and starts
-/// the loops. `startup_command` is a `sol://` URL Sol was launched with.
+/// The JS modules the main window's script imports (registered process-wide,
+/// before the runtime exists). Plugins get their own copies through the
+/// plugin manager.
+pub fn export_modules(state: &Shared, store: &SharedStore, timer: &pomodoro::Shared) {
+    gpui_shell::export_module(module::sol_module(state)).expect("register sol module");
+    gpui_shell::export_module(scratchpad::module(store)).expect("register scratchpad module");
+    gpui_shell::export_module(pomodoro::module(timer)).expect("register pomodoro module");
+}
+
+/// Opens the main window and the (hidden) panel windows, loads the enabled
+/// plugins, registers the hotkeys, serves the control pipe and starts the
+/// loops. `startup_command` is a `sol://` URL Sol was launched with.
 pub fn start(
     state: Shared,
+    store: SharedStore,
     runtime: Rc<ShellRuntime>,
     timer: &pomodoro::Shared,
     startup_command: Option<String>,
@@ -542,6 +573,10 @@ pub fn start(
         .with_host_module(pomodoro::module(timer))
         .and_then(|m| m.with_host_module(module::sol_module(&state)))
         .expect("plugin host modules");
+
+    // First: Windows applies the launcher's show command (e.g. "start
+    // minimized") to a process's first window, and that must not be a panel.
+    let main = open_main_window(&runtime, cx);
 
     let panels = Place::ALL.map(|place| {
         let root_state = state.clone();
@@ -567,16 +602,21 @@ pub fn start(
 
     register_hotkeys(&state, &panels);
 
-    let host = Rc::new(Host { state: state.clone(), runtime, manager: RefCell::new(manager), panels });
+    let host = Rc::new(Host {
+        state: state.clone(),
+        store,
+        runtime,
+        manager: RefCell::new(manager),
+        panels,
+        main: RefCell::new(main),
+    });
     host.discover_and_load(cx);
-    host.show_strip(cx);
 
     for place in Place::ALL {
         spawn_hotkey_loop(host.clone(), place, cx);
     }
     spawn_command_loop(host.clone(), cx);
-    spawn_fullscreen_watch(host.clone(), cx);
-    spawn_autosave(host.clone(), cx);
+    spawn_sync(host.clone(), cx);
 
     match control::serve() {
         Ok(inbox) => {
@@ -639,6 +679,43 @@ fn register_hotkeys(state: &Shared, panels: &[PanelHost; 3]) {
     }
 }
 
+/// Opens the main window on the `ui/main` script app. Debug builds hot-reload
+/// it and refresh its editor typings.
+fn open_main_window(runtime: &Rc<ShellRuntime>, cx: &mut App) -> Option<AnyWindowHandle> {
+    let dir = main_ui_dir();
+    if cfg!(debug_assertions)
+        && let Err(error) = runtime.write_type_declarations(&dir)
+    {
+        eprintln!("sol: could not write type declarations in {}: {error}", dir.display());
+    }
+    let load_runtime = runtime.clone();
+    let load_dir = dir.clone();
+    let window: AnyWindowHandle = match cx
+        .open_window(main_window_options(cx), move |window, cx| load_runtime.load(&load_dir, window, cx))
+    {
+        Ok(window) => window.into(),
+        Err(error) => {
+            eprintln!("sol: could not open the main window: {error:#}");
+            return None;
+        }
+    };
+    if cfg!(debug_assertions) {
+        let watch_runtime = runtime.clone();
+        let _ = window.update(cx, |view, window, cx| {
+            if let Ok(root) = view.downcast::<ShellRoot>() {
+                match watch_runtime.watch(&root, window, cx) {
+                    // Lives as long as the process.
+                    Ok(watcher) => std::mem::forget(watcher),
+                    Err(error) => eprintln!("sol: hot reload disabled: {error:#}"),
+                }
+            }
+        });
+    }
+    let _ = window.update(cx, |_, window, _| window.activate_window());
+    cx.activate(true);
+    Some(window)
+}
+
 impl Host {
     pub fn panel(&self, place: Place) -> &PanelHost {
         &self.panels[place.index()]
@@ -650,29 +727,31 @@ impl Host {
         panel.root.read(cx).scratchpad.clone().map(|pad| (panel.window, pad))
     }
 
+    /// Exchanges edits between the sidebar's scratchpad and the store, and
+    /// writes the store to disk if it changed.
     fn save_scratchpad(&self, cx: &mut App) {
-        if let Some((_, pad)) = self.scratchpad(cx)
-            && let Err(error) = pad.update(cx, |pad, cx| pad.save_if_changed(cx))
-        {
+        if let Some((window, pad)) = self.scratchpad(cx) {
+            let _ = window.update(cx, |_, window, cx| pad.update(cx, |pad, cx| pad.sync(window, cx)));
+        }
+        if let Err(error) = self.store.borrow_mut().save() {
             self.state.borrow_mut().log(format!("scratchpad not saved: {error}"));
         }
     }
 
-    /// Shows the sidebar's strip (collapsed), without taking focus.
-    fn show_strip(&self, cx: &mut App) {
-        let (hwnd, enabled) = {
-            let s = self.state.borrow();
-            let p = s.panel(Place::Left);
-            (p.hwnd, p.enabled)
-        };
-        let Some(hwnd) = hwnd else { return };
-        if !enabled {
-            win::hide(hwnd);
-            return;
+    /// Opens the main window, or brings it to the front (restoring it if minimized).
+    fn show_main(&self, cx: &mut App) {
+        let existing = *self.main.borrow();
+        let hwnd = existing.and_then(|w| w.update(cx, |_, window, _| native::native_handle(window)).ok());
+        match hwnd {
+            Some(hwnd) => {
+                if let Some(hwnd) = hwnd {
+                    win::restore(hwnd);
+                    win::bring_to_front(hwnd);
+                }
+            }
+            // Closed (or never opened): open a new one.
+            None => *self.main.borrow_mut() = open_main_window(&self.runtime, cx),
         }
-        self.state.borrow().panel(Place::Left).apply_dock();
-        win::show(hwnd, false);
-        self.redraw(Place::Left, cx);
     }
 
     /// Re-renders a panel and forces a frame: a panel shown without focus
@@ -695,7 +774,6 @@ impl Host {
                         s.plugins.push(PluginInfo {
                             id: manifest.id().into(),
                             name: manifest.name().into(),
-                            icon: meta["icon"].as_str().map_or_else(|| default_icon(manifest.name()), str::to_string),
                             source: Source::Js,
                             place: places[0],
                             places,
@@ -738,7 +816,7 @@ impl Host {
             .window
             .update(cx, |_, window, cx| match info.source {
                 Source::Rust => {
-                    let view = cx.new(|cx| Scratchpad::new(data_dir().join("scratchpad.md"), window, cx));
+                    let view = cx.new(|cx| Scratchpad::new(self.store.clone(), window, cx));
                     root.update(cx, |root, _| root.scratchpad = Some(view.clone()));
                     Ok(view.into())
                 }
@@ -826,6 +904,15 @@ impl Host {
                 if let Some(p) = self.state.borrow_mut().plugin_mut(&id) {
                     p.enabled = on;
                 }
+                if !on {
+                    // Its panel may be up showing it.
+                    let place = self.state.borrow().plugin(&id).map(|p| p.place);
+                    if let Some(place) = place
+                        && self.state.borrow().panel(place).active == id
+                    {
+                        self.dismiss(place, cx);
+                    }
+                }
                 if on {
                     self.load(&id, cx);
                 } else {
@@ -862,15 +949,10 @@ impl Host {
                 if !on {
                     self.dismiss(place, cx);
                 }
-                {
-                    let mut s = self.state.borrow_mut();
-                    s.panel_mut(place).enabled = on;
-                    s.save_settings();
-                    s.log(format!("{} {}", place.label(), if on { "on" } else { "off" }));
-                }
-                if place == Place::Left {
-                    self.show_strip(cx);
-                }
+                let mut s = self.state.borrow_mut();
+                s.panel_mut(place).enabled = on;
+                s.save_settings();
+                s.log(format!("{} {}", place.label(), if on { "on" } else { "off" }));
             }
             Command::SetSize { place, width, height } => {
                 let mut s = self.state.borrow_mut();
@@ -878,8 +960,22 @@ impl Host {
                 panel.width = width.clamp(MIN_WIDTH, MAX_WIDTH);
                 panel.height = height.clamp(MIN_HEIGHT, MAX_HEIGHT);
                 panel.apply_dock();
+                s.revision.bump();
                 s.save_settings();
             }
+            Command::SetMargins { place, margin_x, margin_y } => {
+                let mut s = self.state.borrow_mut();
+                let panel = s.panel_mut(place);
+                panel.margin_x = margin_x.clamp(0., MAX_MARGIN);
+                panel.margin_y = margin_y.clamp(0., MAX_MARGIN);
+                panel.apply_dock();
+                s.revision.bump();
+                s.save_settings();
+                drop(s);
+                // The border depends on whether the panel is flush with the edges.
+                self.panel(place).root.update(cx, |_, cx| cx.notify());
+            }
+            Command::ShowMain => self.show_main(cx),
             Command::Quit => {
                 self.save_scratchpad(cx);
                 cx.quit();
@@ -917,7 +1013,7 @@ impl Host {
         }
     }
 
-    /// Shows a center bar, or expands the sidebar, over the current app.
+    /// Shows a panel over the current app.
     fn summon(&self, place: Place, cx: &mut App) {
         let (hwnd, others, needs_focus) = {
             let s = self.state.borrow();
@@ -934,12 +1030,11 @@ impl Host {
             let others: Vec<Panel> = s.panels.iter().filter(|o| o.place != place && o.shown).cloned().collect();
             (hwnd, others, s.active_needs_focus(place))
         };
+        // The sidebar's scratchpad shows the latest text, even if the main
+        // window's page changed it a moment ago.
+        self.save_scratchpad(cx);
         let previous = match win::foreground() {
-            // The strip itself was clicked (and so activated): go back to the
-            // app that was in front before that.
-            Some(fg) if fg == hwnd => {
-                win::last_external().map(|h| Previous { hwnd: h, took_focus: needs_focus, fallback: None })
-            }
+            Some(fg) if fg == hwnd => None,
             Some(fg) => {
                 // Summoned over another panel: remember what *it* was summoned
                 // over, in case it is gone when this one is dismissed.
@@ -952,9 +1047,7 @@ impl Host {
             let mut s = self.state.borrow_mut();
             let p = s.panel_mut(place);
             p.shown = true;
-            p.strip_hidden = false;
             p.previous = previous;
-            // The sidebar grows from the strip to its full width.
             p.apply_dock();
             s.revision.bump();
         }
@@ -977,8 +1070,7 @@ impl Host {
         });
     }
 
-    /// Hides a center bar, or collapses the sidebar to its strip. If the panel
-    /// has the keyboard, gives it back to what it was summoned over (another
+    /// Hides a panel. If it has the keyboard, gives it back to what it was summoned over (another
     /// panel if that is still up, else the app) *before* hiding, so Windows
     /// never picks some other window to activate in between.
     fn dismiss(&self, place: Place, cx: &mut App) {
@@ -1011,18 +1103,10 @@ impl Host {
         }
         {
             let mut s = self.state.borrow_mut();
-            let p = s.panel_mut(place);
-            p.shown = false;
-            if place.is_side() {
-                p.apply_dock();
-            }
+            s.panel_mut(place).shown = false;
             s.revision.bump();
         }
-        if place.is_side() {
-            self.redraw(place, cx);
-        } else {
-            win::hide(hwnd);
-        }
+        win::hide(hwnd);
         self.save_scratchpad(cx);
     }
 }
@@ -1060,38 +1144,12 @@ fn spawn_command_loop(host: Rc<Host>, cx: &mut App) {
     .detach();
 }
 
-/// Hides the strip while a fullscreen app (game, video, presentation) is in front (PRD §8).
-fn spawn_fullscreen_watch(host: Rc<Host>, cx: &mut App) {
+/// Keeps the sidebar's scratchpad and the main window's page in step, and
+/// writes the text to disk when it changed (PRD goal 4: on disk within ~a second).
+fn spawn_sync(host: Rc<Host>, cx: &mut App) {
     cx.spawn(async move |cx: &mut AsyncApp| {
         loop {
-            cx.background_executor().timer(Duration::from_millis(750)).await;
-            let mut s = host.state.borrow_mut();
-            let p = s.panel_mut(Place::Left);
-            let Some(hwnd) = p.hwnd else { return };
-            if !p.enabled || p.shown {
-                continue;
-            }
-            let busy = native::foreground_is_fullscreen(hwnd);
-            if busy != p.strip_hidden {
-                p.strip_hidden = busy;
-                drop(s);
-                if busy {
-                    win::hide(hwnd);
-                } else {
-                    win::show(hwnd, false);
-                    cx.update(|cx| host.redraw(Place::Left, cx));
-                }
-            }
-        }
-    })
-    .detach();
-}
-
-/// Writes the scratchpad to disk when it changed (PRD goal 4: on disk within ~a second).
-fn spawn_autosave(host: Rc<Host>, cx: &mut App) {
-    cx.spawn(async move |cx: &mut AsyncApp| {
-        loop {
-            cx.background_executor().timer(Duration::from_millis(1000)).await;
+            cx.background_executor().timer(Duration::from_millis(400)).await;
             cx.update(|cx| host.save_scratchpad(cx));
         }
     })

@@ -1,5 +1,5 @@
 //! Native window plumbing: the HWND behind a GPUI window, frame removal,
-//! foreground-fullscreen detection and the chime. No-ops off Windows.
+//! and the chime. No-ops off Windows.
 
 use gpui_shell::gpui::Window;
 
@@ -17,16 +17,12 @@ mod imp {
             DWMWA_BORDER_COLOR, DWMWA_COLOR_NONE, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_DONOTROUND,
             DwmSetWindowAttribute,
         },
-        Graphics::Gdi::{ClientToScreen, GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow},
+        Graphics::Gdi::ClientToScreen,
         System::Diagnostics::Debug::MessageBeep,
-        UI::{
-            Shell::{QUNS_BUSY, QUNS_PRESENTATION_MODE, QUNS_RUNNING_D3D_FULL_SCREEN, SHQueryUserNotificationState},
-            WindowsAndMessaging::{
-                GWL_EXSTYLE, GWL_STYLE, GetClassNameW, GetClientRect, GetForegroundWindow, GetShellWindow,
-                GetWindowLongPtrW, GetWindowRect, MB_ICONASTERISK, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOZORDER,
-                SetWindowLongPtrW, SetWindowPos, WS_BORDER, WS_CAPTION, WS_DLGFRAME, WS_EX_WINDOWEDGE, WS_POPUP,
-                WS_THICKFRAME,
-            },
+        UI::WindowsAndMessaging::{
+            GWL_EXSTYLE, GWL_STYLE, GetClientRect, GetWindowLongPtrW, MB_ICONASTERISK, SWP_FRAMECHANGED,
+            SWP_NOACTIVATE, SWP_NOZORDER, SetWindowLongPtrW, SetWindowPos, WS_BORDER, WS_CAPTION, WS_DLGFRAME,
+            WS_EX_WINDOWEDGE, WS_POPUP, WS_THICKFRAME,
         },
     };
 
@@ -39,44 +35,6 @@ mod imp {
 
     fn hwnd(h: NativeHandle) -> HWND {
         h as *mut c_void
-    }
-
-    fn is_desktop(fg: HWND) -> bool {
-        if fg == unsafe { GetShellWindow() } {
-            return true;
-        }
-        let mut buf = [0u16; 64];
-        let n = unsafe { GetClassNameW(fg, buf.as_mut_ptr(), buf.len() as i32) };
-        let class = String::from_utf16_lossy(&buf[..n.max(0) as usize]);
-        matches!(class.as_str(), "Progman" | "WorkerW" | "Shell_TrayWnd")
-    }
-
-    /// Whether a fullscreen app (game, video, presentation) is in front.
-    pub fn foreground_is_fullscreen(own: NativeHandle) -> bool {
-        unsafe {
-            let mut state = 0;
-            if SHQueryUserNotificationState(&mut state) == 0
-                && matches!(state, QUNS_BUSY | QUNS_RUNNING_D3D_FULL_SCREEN | QUNS_PRESENTATION_MODE)
-            {
-                return true;
-            }
-            // Fallback: a borderless window covering its whole monitor (browser F11, many games).
-            let fg = GetForegroundWindow();
-            if fg.is_null() || fg == hwnd(own) || is_desktop(fg) {
-                return false;
-            }
-            let mut rect: RECT = zeroed();
-            if GetWindowRect(fg, &mut rect) == 0 {
-                return false;
-            }
-            let mut info: MONITORINFO = zeroed();
-            info.cbSize = size_of::<MONITORINFO>() as u32;
-            if GetMonitorInfoW(MonitorFromWindow(fg, MONITOR_DEFAULTTONEAREST), &mut info) == 0 {
-                return false;
-            }
-            let m = info.rcMonitor;
-            rect.left <= m.left && rect.top <= m.top && rect.right >= m.right && rect.bottom >= m.bottom
-        }
     }
 
     /// GPUI's `WindowKind::PopUp` window gets `WS_CAPTION` from Windows, leaving
@@ -130,9 +88,6 @@ mod imp {
     pub fn native_handle(_: &gpui_shell::gpui::Window) -> Option<NativeHandle> {
         None
     }
-    pub fn foreground_is_fullscreen(_: NativeHandle) -> bool {
-        false
-    }
     pub fn make_borderless(_: NativeHandle) {}
     pub fn chime() {}
 }
@@ -140,4 +95,4 @@ mod imp {
 pub fn native_handle(window: &Window) -> Option<NativeHandle> {
     imp::native_handle(window)
 }
-pub use imp::{chime, foreground_is_fullscreen, make_borderless};
+pub use imp::{chime, make_borderless};

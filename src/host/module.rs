@@ -1,4 +1,4 @@
-//! The `sol` JS module plugins import. Actions are queued (`SolState::push`)
+//! The `sol` JS module, for plugins and the main window's pages. Actions are queued (`SolState::push`)
 //! because a host function must not re-enter the JS engine, and loading a
 //! plugin does.
 
@@ -23,14 +23,22 @@ const DECLARATIONS: &str = r#"
   export type Place = "left" | "top" | "bottom";
   export interface SolPanel {
     place: Place;
+    /** Off: its hotkey is ignored and it stays hidden. */
     enabled: boolean;
+    /** The registered chord, e.g. "Ctrl+Alt+H". */
     hotkey: string | null;
+    /** Why no chord is registered. */
     hotkey_error: string | null;
-    /** Center bars: visible. Sidebar: expanded (otherwise the strip). */
     shown: boolean;
     active: string;
+    /** Logical px. */
     width: number;
+    /** Center bars only; the sidebar is full height. */
     height: number;
+    /** Sidebar: from the left edge. Unused by center bars. */
+    margin_x: number;
+    /** Sidebar: from the top and bottom. Center bars: from their edge. */
+    margin_y: number;
   }
   export interface SolPlugin {
     id: string;
@@ -54,9 +62,26 @@ const DECLARATIONS: &str = r#"
   /** A plugin declares whether the panel takes the keyboard when it is active. */
   export function set_needs_focus(id: string, needs: boolean): void;
   export function toggle(place: Place): void;
-  /** Hides a center bar, or collapses the sidebar. */
   export function dismiss(place: Place): void;
+  /** Turns a plugin on (loads it) or off (unloads it). */
+  export function set_plugin(id: string, enabled: boolean): void;
+  /** Moves a plugin to another panel (ignored for a place it doesn't allow). */
+  export function set_plugin_place(id: string, place: Place): void;
+  export function set_panel(place: Place, enabled: boolean): void;
+  /** Logical px, clamped to 240–1600 × 120–1000; `height` is ignored for the sidebar. */
+  export function set_size(place: Place, width: number, height: number): void;
+  /** Logical px, 0–400. */
+  export function set_margins(place: Place, margin_x: number, margin_y: number): void;
+  export function platform(): "windows" | "macos" | "linux";
 "#;
+
+const PLATFORM: &str = if cfg!(windows) {
+    "windows"
+} else if cfg!(target_os = "macos") {
+    "macos"
+} else {
+    "linux"
+};
 
 fn place(args: &gpui_shell::HostArguments, i: usize) -> Result<Place, HostError> {
     Place::parse(args.string(i)?).ok_or_else(|| HostError::from("place must be \"left\", \"top\" or \"bottom\""))
@@ -94,5 +119,28 @@ pub fn sol_module(state: &Shared) -> HostModule {
         })
         .function("toggle", push(state, |a| Ok(Command::Toggle(place(a, 0)?))))
         .function("dismiss", push(state, |a| Ok(Command::Dismiss(place(a, 0)?))))
+        .function("set_plugin", push(state, |a| Ok(Command::SetPlugin(a.string(0)?.into(), a.boolean(1)?))))
+        .function(
+            "set_plugin_place",
+            push(state, |a| Ok(Command::SetPluginPlace(a.string(0)?.into(), place(a, 1)?))),
+        )
+        .function("set_panel", push(state, |a| Ok(Command::SetPanel(place(a, 0)?, a.boolean(1)?))))
+        .function(
+            "set_size",
+            push(state, |a| {
+                Ok(Command::SetSize { place: place(a, 0)?, width: a.number(1)? as f32, height: a.number(2)? as f32 })
+            }),
+        )
+        .function(
+            "set_margins",
+            push(state, |a| {
+                Ok(Command::SetMargins {
+                    place: place(a, 0)?,
+                    margin_x: a.number(1)? as f32,
+                    margin_y: a.number(2)? as f32,
+                })
+            }),
+        )
+        .function("platform", |_| Ok(PLATFORM.into()))
         .declarations(DECLARATIONS)
 }

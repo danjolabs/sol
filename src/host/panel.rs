@@ -1,6 +1,5 @@
-//! A panel window's Rust root: the collapsed strip (sidebar only), or a
-//! header with the plugin switcher above the active plugin's view, with
-//! resize handles on the edges facing the desktop.
+//! A panel window's Rust root: a header with the plugin switcher above the
+//! active plugin's view, with resize handles on the edges facing the desktop.
 
 use std::collections::HashMap;
 
@@ -161,110 +160,6 @@ impl PanelRoot {
             }
         });
     }
-
-    /// The collapsed sidebar: one icon per sidebar plugin. Clicking an icon
-    /// expands the sidebar on that plugin; clicking elsewhere on the strip
-    /// expands it on the active one.
-    fn render_strip(&self, cx: &mut Context<Self>) -> AnyElement {
-        let s = self.state.borrow();
-        let icons: Vec<(String, String, String)> =
-            s.usable(Place::Left).map(|p| (p.id.clone(), p.icon.clone(), p.name.clone())).collect();
-        let panel = s.panel(Place::Left);
-        let active = panel.active.clone();
-        let flush = panel.flush();
-        // Any panel without a hotkey: say so here, where it is always visible.
-        let hotkey_errors: Vec<String> = s
-            .panels
-            .iter()
-            .filter_map(|p| p.hotkey_error.as_ref().map(|e| format!("{}: {e}", p.place.label())))
-            .collect();
-        drop(s);
-
-        div()
-            .id("sol-strip")
-            .size_full()
-            .flex()
-            .flex_col()
-            .items_center()
-            .gap_1()
-            .pt_2()
-            .bg(rgb(CHROME))
-            .text_color(rgb(FG))
-            .border_color(rgb(BORDER))
-            .map(|el| if flush { el.border_r_1() } else { el.border_1() })
-            .cursor(CursorStyle::PointingHand)
-            .on_click(cx.listener(|this, _, _, _| this.push(Command::Summon(Place::Left))))
-            .children(icons.into_iter().map(|(id, icon, name)| {
-                let on = id == active;
-                let state = self.state.clone();
-                div()
-                    .id(SharedString::from(format!("strip-{id}")))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .size(px(28.))
-                    .rounded_md()
-                    .text_sm()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .when(on, |el| el.bg(rgb(SELECTED)))
-                    .text_color(rgb(if on { FG } else { MUTED }))
-                    .hover(|s| s.bg(rgb(SELECTED)))
-                    .hint(name)
-                    .on_click(move |_, _, cx| {
-                        let mut s = state.borrow_mut();
-                        s.push(Command::Activate(id.clone()));
-                        s.push(Command::Summon(Place::Left));
-                        cx.stop_propagation();
-                    })
-                    .child(icon)
-            }))
-            .when(!hotkey_errors.is_empty(), |el| {
-                el.child(div().flex_1()).child(
-                    div()
-                        .id("strip-hotkey-error")
-                        .mb_2()
-                        .size(px(20.))
-                        .rounded_full()
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .bg(rgb(ERROR))
-                        .text_color(rgb(BG))
-                        .text_xs()
-                        .font_weight(FontWeight::BOLD)
-                        .hint(hotkey_errors.join("\n"))
-                        .child("!"),
-                )
-            })
-            .into_any_element()
-    }
-}
-
-/// A plain text tooltip.
-trait Hint: Sized {
-    fn hint(self, text: impl Into<SharedString>) -> Self;
-}
-
-impl<E: gpui_shell::gpui::StatefulInteractiveElement> Hint for E {
-    fn hint(self, text: impl Into<SharedString>) -> Self {
-        let text: SharedString = text.into();
-        self.tooltip(move |_, cx| cx.new(|_| Tooltip(text.clone())).into())
-    }
-}
-
-struct Tooltip(SharedString);
-
-impl Render for Tooltip {
-    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
-        div()
-            .px_2()
-            .py_1()
-            .rounded_md()
-            .bg(rgb(FG))
-            .text_color(rgb(BG))
-            .text_xs()
-            .child(self.0.clone())
-    }
 }
 
 impl Render for PanelRoot {
@@ -272,14 +167,6 @@ impl Render for PanelRoot {
         let place = self.place;
         let s = self.state.borrow();
         let panel = s.panel(place);
-        if panel.is_strip() {
-            drop(s);
-            return div()
-                .id("sol-panel-left")
-                .track_focus(&self.focus)
-                .size_full()
-                .child(self.render_strip(cx));
-        }
         let tabs: Vec<(String, String)> = s.usable(place).map(|p| (p.id.clone(), p.name.clone())).collect();
         let active = panel.active.clone();
         let (hotkey, hotkey_failed) = match (&panel.hotkey, &panel.hotkey_error) {
@@ -369,7 +256,7 @@ impl Render for PanelRoot {
                     .p_4()
                     .text_sm()
                     .text_color(rgb(MUTED))
-                    .child("No plugin here. Turn one on or move one here with `sol --sol plugin/<id>/...`."),
+                    .child("No plugin here. Turn one on or move one here in Sol's Settings."),
             }))
             .children(handles)
     }

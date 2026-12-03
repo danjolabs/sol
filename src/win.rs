@@ -1,13 +1,12 @@
-//! Win32 pieces of the panels: the global hotkey thread (which also tracks the
-//! last foreground window of other apps), foreground save/restore and
-//! placement. Everything is a no-op (or `None`) off Windows.
+//! Win32 pieces of the panels: the global hotkey thread, foreground
+//! save/restore and placement. Everything is a no-op (or `None`) off Windows.
 //!
 //! Why raw `RegisterHotKey` and not the `global-hotkey` crate: gpui-kit-playground
 //! `docs/sol-spike/decisions.md`.
 
 use std::sync::{
     Arc,
-    atomic::{AtomicIsize, AtomicUsize, Ordering},
+    atomic::{AtomicUsize, Ordering},
 };
 
 use crate::{native::NativeHandle, revision::Revision};
@@ -84,16 +83,6 @@ fn vk_of(key: &str) -> Option<u32> {
     })
 }
 
-/// The window of another app that was last in the foreground (set by the
-/// hotkey thread's foreground hook). Used as "what to go back to" when the
-/// panel was activated by a click rather than a hotkey.
-static LAST_EXTERNAL: AtomicIsize = AtomicIsize::new(0);
-
-pub fn last_external() -> Option<NativeHandle> {
-    let h = LAST_EXTERNAL.load(Ordering::Relaxed);
-    (h != 0 && is_window(h)).then_some(h)
-}
-
 /// A window's outer rectangle, in physical pixels.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Rect {
@@ -111,34 +100,17 @@ mod imp {
         Foundation::{HWND, RECT},
         System::Threading::{AttachThreadInput, GetCurrentThreadId},
         UI::{
-            Accessibility::{HWINEVENTHOOK, SetWinEventHook},
             Input::KeyboardAndMouse::{MOD_NOREPEAT, RegisterHotKey},
             WindowsAndMessaging::{
-                EVENT_SYSTEM_FOREGROUND, GetForegroundWindow, GetMessageW, GetWindowThreadProcessId, HWND_TOPMOST,
-                IsIconic, IsWindow, MSG, SW_HIDE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW,
-                SetForegroundWindow, SetWindowPos, ShowWindow, WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS,
-                WM_HOTKEY,
+                GetForegroundWindow, GetMessageW, GetWindowThreadProcessId, HWND_TOPMOST, IsIconic, IsWindow, MSG,
+                SW_HIDE, SW_RESTORE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW, SetForegroundWindow,
+                SetWindowPos, ShowWindow, WM_HOTKEY,
             },
         },
     };
 
     fn hwnd(h: NativeHandle) -> HWND {
         h as *mut c_void
-    }
-
-    unsafe extern "system" fn on_foreground(
-        _hook: HWINEVENTHOOK,
-        _event: u32,
-        h: HWND,
-        id_object: i32,
-        _id_child: i32,
-        _thread: u32,
-        _time: u32,
-    ) {
-        // OBJID_WINDOW = 0. Our own windows are skipped by WINEVENT_SKIPOWNPROCESS.
-        if id_object == 0 && !h.is_null() {
-            LAST_EXTERNAL.store(h as isize, Ordering::Relaxed);
-        }
     }
 
     /// Starts the hotkey thread. Each slot gets the first of its candidate
@@ -171,21 +143,6 @@ mod imp {
                     })
                     .collect();
                 let _ = tx.send(results);
-
-                let fg = unsafe { GetForegroundWindow() };
-                LAST_EXTERNAL.store(fg as isize, Ordering::Relaxed);
-                // Out-of-context hooks are delivered through this thread's message loop.
-                unsafe {
-                    SetWinEventHook(
-                        EVENT_SYSTEM_FOREGROUND,
-                        EVENT_SYSTEM_FOREGROUND,
-                        std::ptr::null_mut(),
-                        Some(on_foreground),
-                        0,
-                        0,
-                        WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS,
-                    );
-                }
 
                 let mut msg: MSG = unsafe { zeroed() };
                 while unsafe { GetMessageW(&mut msg, std::ptr::null_mut(), 0, 0) } > 0 {
@@ -257,6 +214,15 @@ mod imp {
         }
     }
 
+    /// Restores a minimized window (no-op otherwise).
+    pub fn restore(h: NativeHandle) {
+        if is_minimized(h) {
+            unsafe {
+                ShowWindow(hwnd(h), SW_RESTORE);
+            }
+        }
+    }
+
     /// The work area (screen minus taskbar) of the window's monitor, in
     /// physical pixels, and the window's DPI scale.
     pub fn work_area(h: NativeHandle) -> Option<(Rect, f32)> {
@@ -324,6 +290,7 @@ mod imp {
     }
     pub fn show(_: NativeHandle, _: bool) {}
     pub fn hide(_: NativeHandle) {}
+    pub fn restore(_: NativeHandle) {}
     pub fn work_area(_: NativeHandle) -> Option<(Rect, f32)> {
         None
     }

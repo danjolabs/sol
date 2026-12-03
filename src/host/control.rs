@@ -6,12 +6,11 @@
 //! one line of JSON, `{ ok, command, error?, state }`. Commands:
 //!
 //! - `state`: nothing, just the reply.
-//! - `panel/<left|top|bottom>/<toggle|show|hide|on|off>` (for the sidebar,
-//!   show/hide = expand/collapse)
+//! - `panel/<left|top|bottom>/<toggle|show|hide|on|off>` 
 //! - `plugin/<id>` or `plugin/<id>/show`: make it active and show its panel.
 //! - `plugin/<id>/<activate|on|off>`, `plugin/<id>/place/<left|top|bottom>`
 //!   (only to a place the plugin allows)
-//! - `app/quit`
+//! - `app/show` (open the main window, or bring it to the front), `app/quit`
 //!
 //! Why a pipe and a separate handler exe: gpui-kit-playground
 //! `docs/sol-spike/decisions.md`, "External control".
@@ -89,6 +88,7 @@ fn parse(host: &Host, path: &str) -> Result<Vec<Command>, String> {
     let s = host.state.borrow();
     Ok(match parts.as_slice() {
         ["state"] | [] => vec![],
+        ["app", "show"] => vec![Command::ShowMain],
         ["app", "quit"] => vec![Command::Quit],
         ["panel", which, action] => {
             let place = place(which)?;
