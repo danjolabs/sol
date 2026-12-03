@@ -1,0 +1,3 @@
+/target/
+# Written by gpui-shell for editor typings.
+plugins/**/*.d.ts

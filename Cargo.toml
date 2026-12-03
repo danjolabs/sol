@@ -1,0 +1,41 @@
+[package]
+name = "sol"
+version = "0.1.0"
+edition = "2024"
+publish = false
+default-run = "sol"
+
+[dependencies]
+# Same stack the M1 spike measured (gpui-kit-playground, PR #2). `webview` is what
+# switches gpui-shell onto GPUI Fast; Sol doesn't use a WebView itself, so try
+# dropping it once the prototype settles.
+gpui-shell = { version = "=0.11.0", default-features = false, features = ["quickjs", "webview"] }
+# Must match the GPUI Fast gpui-shell 0.11.0 uses (gpui-shell re-exports `gpui`, not the platform).
+gpui_platform = { package = "gpui-fast-platform", version = "=0.1.19", features = ["font-kit", "runtime_shaders"] }
+# Same crate instance gpui-shell uses: the Textarea and the global theme.
+gpui-base = { version = "=0.11.0", features = ["gpui-fast"] }
+anyhow = "1"
+raw-window-handle = "0.6"
+event-listener = "5"
+serde_json = "1"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Dwm",
+    "Win32_Graphics_Gdi",
+    "Win32_Security",
+    "Win32_Storage_FileSystem",
+    "Win32_System_Diagnostics_Debug",
+    "Win32_System_Pipes",
+    "Win32_System_Registry",
+    "Win32_System_Threading",
+    "Win32_UI_Accessibility",
+    "Win32_UI_HiDpi",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+[profile.dev.package.quickjs-jit-sys]
+opt-level = 3
