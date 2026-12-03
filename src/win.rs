@@ -1,12 +1,16 @@
-//! Win32 pieces of the panels: the global hotkey thread, foreground
-//! save/restore and placement. Everything is a no-op (or `None`) off Windows.
+//! Win32 pieces: the "win" thread (global hotkeys and the tray icon, both
+//! delivered through its message loop), foreground save/restore and panel
+//! placement. Everything is a no-op (or `None`) off Windows.
 //!
 //! Why raw `RegisterHotKey` and not the `global-hotkey` crate: gpui-kit-playground
 //! `docs/sol-spike/decisions.md`.
 
-use std::sync::{
-    Arc,
-    atomic::{AtomicUsize, Ordering},
+use std::{
+    collections::VecDeque,
+    sync::{
+        Arc, Mutex, OnceLock,
+        atomic::{AtomicIsize, AtomicUsize, Ordering},
+    },
 };
 
 use crate::{native::NativeHandle, revision::Revision};
@@ -16,6 +20,35 @@ use crate::{native::NativeHandle, revision::Revision};
 pub struct Hotkey {
     pub pending: AtomicUsize,
     pub signal: Arc<Revision>,
+}
+
+/// What was picked from the tray icon.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TrayAction {
+    /// Left click, or "Open Sol".
+    Open,
+    Settings,
+    Quit,
+}
+
+/// Tray picks waiting for the main thread, and a wake-up for it.
+#[derive(Default)]
+pub struct Tray {
+    pub actions: Mutex<VecDeque<TrayAction>>,
+    pub signal: Arc<Revision>,
+}
+
+/// The tray's queue, for the window procedure (which has no other way in).
+static TRAY: OnceLock<Arc<Tray>> = OnceLock::new();
+/// The hidden window that owns the tray icon.
+static TRAY_HWND: AtomicIsize = AtomicIsize::new(0);
+
+#[allow(dead_code)]
+fn push_tray(action: TrayAction) {
+    if let Some(tray) = TRAY.get() {
+        tray.actions.lock().unwrap().push_back(action);
+        tray.signal.bump();
+    }
 }
 
 const MOD_ALT: u32 = 0x1;
@@ -97,26 +130,156 @@ mod imp {
     use super::*;
     use std::{ffi::c_void, mem::zeroed};
     use windows_sys::Win32::{
-        Foundation::{HWND, RECT},
-        System::Threading::{AttachThreadInput, GetCurrentThreadId},
+        Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM},
+        System::{
+            LibraryLoader::GetModuleHandleW,
+            Threading::{AttachThreadInput, GetCurrentThreadId},
+        },
         UI::{
             Input::KeyboardAndMouse::{MOD_NOREPEAT, RegisterHotKey},
+            Shell::{NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NOTIFYICONDATAW, Shell_NotifyIconW},
             WindowsAndMessaging::{
-                GetForegroundWindow, GetMessageW, GetWindowThreadProcessId, HWND_TOPMOST, IsIconic, IsWindow, MSG,
-                SW_HIDE, SW_RESTORE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW, SetForegroundWindow,
-                SetWindowPos, ShowWindow, WM_HOTKEY,
+                AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu, DispatchMessageW,
+                GetCursorPos, GetForegroundWindow, GetMessageW, GetWindowThreadProcessId, HWND_TOPMOST,
+                IDI_APPLICATION, IsIconic, IsWindow, LoadIconW, MF_SEPARATOR, MF_STRING, MSG, PostMessageW,
+                RegisterClassW, RegisterWindowMessageW, SW_HIDE, SW_RESTORE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
+                SWP_SHOWWINDOW, SetForegroundWindow, SetWindowPos, ShowWindow, TPM_BOTTOMALIGN, TPM_RETURNCMD,
+                TPM_RIGHTBUTTON, TrackPopupMenu, TranslateMessage, WM_APP, WM_CONTEXTMENU, WM_HOTKEY, WM_LBUTTONUP,
+                WM_NULL, WM_RBUTTONUP, WNDCLASSW,
             },
         },
     };
+
+    /// The tray icon's callback message, and its id.
+    const WM_TRAY: u32 = WM_APP + 1;
+    const TRAY_ID: u32 = 1;
+    const MENU_OPEN: usize = 1;
+    const MENU_SETTINGS: usize = 2;
+    const MENU_QUIT: usize = 3;
+    /// Broadcast when Explorer (and so the taskbar) restarts: the icon must be added again.
+    static TASKBAR_CREATED: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+    fn wide(s: &str) -> Vec<u16> {
+        s.encode_utf16().chain(Some(0)).collect()
+    }
+
+    fn icon_data(h: HWND) -> NOTIFYICONDATAW {
+        let mut nid: NOTIFYICONDATAW = unsafe { zeroed() };
+        nid.cbSize = size_of::<NOTIFYICONDATAW>() as u32;
+        nid.hWnd = h;
+        nid.uID = TRAY_ID;
+        nid
+    }
+
+    fn add_tray_icon(h: HWND) {
+        let mut nid = icon_data(h);
+        nid.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
+        nid.uCallbackMessage = WM_TRAY;
+        // Placeholder: the stock application icon until Sol has its own.
+        nid.hIcon = unsafe { LoadIconW(std::ptr::null_mut(), IDI_APPLICATION) };
+        for (slot, c) in nid.szTip.iter_mut().zip("Sol".encode_utf16()) {
+            *slot = c;
+        }
+        unsafe { Shell_NotifyIconW(NIM_ADD, &nid) };
+    }
+
+    /// Removes the tray icon (on quit; otherwise it lingers until hovered).
+    pub fn remove_tray() {
+        let h = TRAY_HWND.load(Ordering::Relaxed);
+        if h != 0 {
+            let nid = icon_data(hwnd(h));
+            unsafe { Shell_NotifyIconW(NIM_DELETE, &nid) };
+        }
+    }
+
+    fn show_tray_menu(h: HWND) {
+        unsafe {
+            let menu = CreatePopupMenu();
+            let (open, settings, quit) = (wide("Open Sol"), wide("Settings"), wide("Quit Sol"));
+            AppendMenuW(menu, MF_STRING, MENU_OPEN, open.as_ptr());
+            AppendMenuW(menu, MF_STRING, MENU_SETTINGS, settings.as_ptr());
+            AppendMenuW(menu, MF_SEPARATOR, 0, std::ptr::null());
+            AppendMenuW(menu, MF_STRING, MENU_QUIT, quit.as_ptr());
+            let mut p = POINT { x: 0, y: 0 };
+            GetCursorPos(&mut p);
+            // Without these two, the menu doesn't close when you click elsewhere.
+            SetForegroundWindow(h);
+            let picked =
+                TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON | TPM_BOTTOMALIGN, p.x, p.y, 0, h, std::ptr::null());
+            PostMessageW(h, WM_NULL, 0, 0);
+            DestroyMenu(menu);
+            match picked as usize {
+                MENU_OPEN => push_tray(TrayAction::Open),
+                MENU_SETTINGS => push_tray(TrayAction::Settings),
+                MENU_QUIT => push_tray(TrayAction::Quit),
+                _ => {}
+            }
+        }
+    }
+
+    unsafe extern "system" fn tray_proc(h: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+        if msg == WM_TRAY {
+            match (lparam as u32) & 0xFFFF {
+                WM_LBUTTONUP => push_tray(TrayAction::Open),
+                WM_RBUTTONUP | WM_CONTEXTMENU => show_tray_menu(h),
+                _ => {}
+            }
+            return 0;
+        }
+        let taskbar_created = TASKBAR_CREATED.load(Ordering::Relaxed);
+        if taskbar_created != 0 && msg == taskbar_created {
+            add_tray_icon(h);
+            return 0;
+        }
+        unsafe { DefWindowProcW(h, msg, wparam, lparam) }
+    }
+
+    /// A hidden top-level window for the tray icon's messages (not message-only:
+    /// those don't get the TaskbarCreated broadcast).
+    fn create_tray(tray: Arc<Tray>) {
+        let _ = TRAY.set(tray);
+        unsafe {
+            TASKBAR_CREATED.store(RegisterWindowMessageW(wide("TaskbarCreated").as_ptr()), Ordering::Relaxed);
+            let instance = GetModuleHandleW(std::ptr::null());
+            let class = wide("SolTray");
+            let mut wc: WNDCLASSW = zeroed();
+            wc.lpfnWndProc = Some(tray_proc);
+            wc.hInstance = instance;
+            wc.lpszClassName = class.as_ptr();
+            RegisterClassW(&wc);
+            let title = wide("Sol");
+            let h = CreateWindowExW(
+                0,
+                class.as_ptr(),
+                title.as_ptr(),
+                0,
+                0,
+                0,
+                0,
+                0,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                instance,
+                std::ptr::null(),
+            );
+            if h.is_null() {
+                eprintln!("sol: could not create the tray window");
+                return;
+            }
+            TRAY_HWND.store(h as isize, Ordering::Relaxed);
+            add_tray_icon(h);
+        }
+    }
 
     fn hwnd(h: NativeHandle) -> HWND {
         h as *mut c_void
     }
 
-    /// Starts the hotkey thread. Each slot gets the first of its candidate
-    /// chords that Windows lets us register (hotkey id = slot index + 1).
-    /// Returns once registration is done: per slot, the chord or why none.
-    pub fn spawn_hotkeys(slots: Vec<(Vec<Chord>, Arc<Hotkey>)>) -> Vec<Result<Chord, String>> {
+    /// Starts the win thread: the tray icon, and the hotkeys. Each slot gets the
+    /// first of its candidate chords that Windows lets us register (hotkey id =
+    /// slot index + 1). Returns once registration is done: per slot, the chord
+    /// or why none.
+    pub fn spawn_win_thread(slots: Vec<(Vec<Chord>, Arc<Hotkey>)>, tray: Arc<Tray>) -> Vec<Result<Chord, String>> {
         let (tx, rx) = std::sync::mpsc::channel();
         let count = slots.len();
         std::thread::Builder::new()
@@ -143,14 +306,21 @@ mod imp {
                     })
                     .collect();
                 let _ = tx.send(results);
+                create_tray(tray);
 
                 let mut msg: MSG = unsafe { zeroed() };
                 while unsafe { GetMessageW(&mut msg, std::ptr::null_mut(), 0, 0) } > 0 {
-                    if msg.message == WM_HOTKEY
-                        && let Some((_, shared)) = slots.get(msg.wParam.wrapping_sub(1))
-                    {
-                        shared.pending.fetch_add(1, Ordering::AcqRel);
-                        shared.signal.bump();
+                    if msg.message == WM_HOTKEY {
+                        if let Some((_, shared)) = slots.get(msg.wParam.wrapping_sub(1)) {
+                            shared.pending.fetch_add(1, Ordering::AcqRel);
+                            shared.signal.bump();
+                        }
+                        continue;
+                    }
+                    // The tray window's messages.
+                    unsafe {
+                        TranslateMessage(&msg);
+                        DispatchMessageW(&msg);
                     }
                 }
             })
@@ -273,9 +443,11 @@ mod imp {
 #[cfg(not(windows))]
 mod imp {
     use super::*;
-    pub fn spawn_hotkeys(slots: Vec<(Vec<Chord>, Arc<Hotkey>)>) -> Vec<Result<Chord, String>> {
+    pub fn spawn_win_thread(slots: Vec<(Vec<Chord>, Arc<Hotkey>)>, _tray: Arc<Tray>) -> Vec<Result<Chord, String>> {
+        let _ = &TRAY_HWND;
         vec![Err("global hotkeys are Windows-only for now".into()); slots.len()]
     }
+    pub fn remove_tray() {}
     pub fn foreground() -> Option<NativeHandle> {
         None
     }

@@ -6,11 +6,12 @@
 //! one line of JSON, `{ ok, command, error?, state }`. Commands:
 //!
 //! - `state`: nothing, just the reply.
-//! - `panel/<left|top|bottom>/<toggle|show|hide|on|off>` 
+//! - `panel/<left|right|top|bottom>/<toggle|show|hide|on|off>` 
 //! - `plugin/<id>` or `plugin/<id>/show`: make it active and show its panel.
-//! - `plugin/<id>/<activate|on|off>`, `plugin/<id>/place/<left|top|bottom>`
+//! - `plugin/<id>/<activate|on|off>`, `plugin/<id>/place/<left|right|top|bottom>`
 //!   (only to a place the plugin allows)
-//! - `app/show` (open the main window, or bring it to the front), `app/quit`
+//! - `app/show[/<page>]` (open the main window, or bring it to the front, e.g.
+//!   `app/show/settings`), `app/quit`
 //!
 //! Why a pipe and a separate handler exe: gpui-kit-playground
 //! `docs/sol-spike/decisions.md`, "External control".
@@ -80,7 +81,7 @@ fn normalize(line: &str) -> String {
 }
 
 fn place(s: &str) -> Result<Place, String> {
-    Place::parse(s).ok_or_else(|| format!("unknown place `{s}` (left, top or bottom)"))
+    Place::parse(s).ok_or_else(|| format!("unknown place `{s}` (left, right, top or bottom)"))
 }
 
 fn parse(host: &Host, path: &str) -> Result<Vec<Command>, String> {
@@ -88,7 +89,8 @@ fn parse(host: &Host, path: &str) -> Result<Vec<Command>, String> {
     let s = host.state.borrow();
     Ok(match parts.as_slice() {
         ["state"] | [] => vec![],
-        ["app", "show"] => vec![Command::ShowMain],
+        ["app", "show"] => vec![Command::ShowMain(None)],
+        ["app", "show", page] => vec![Command::ShowMain(Some(page.to_string()))],
         ["app", "quit"] => vec![Command::Quit],
         ["panel", which, action] => {
             let place = place(which)?;

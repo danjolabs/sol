@@ -19,8 +19,8 @@ fn to_host(value: &Value) -> HostValue {
 }
 
 const DECLARATIONS: &str = r#"
-  /** The left sidebar, and bars centered at the top and bottom. */
-  export type Place = "left" | "top" | "bottom";
+  /** Sidebars on the left and right edges, bars centered at the top and bottom. */
+  export type Place = "left" | "right" | "top" | "bottom";
   export interface SolPanel {
     place: Place;
     /** Off: its hotkey is ignored and it stays hidden. */
@@ -33,11 +33,11 @@ const DECLARATIONS: &str = r#"
     active: string;
     /** Logical px. */
     width: number;
-    /** Center bars only; the sidebar is full height. */
+    /** Center bars only; sidebars are full height. */
     height: number;
-    /** Sidebar: from the left edge. Unused by center bars. */
+    /** Sidebars: from their edge. Unused by center bars. */
     margin_x: number;
-    /** Sidebar: from the top and bottom. Center bars: from their edge. */
+    /** Sidebars: from the top and bottom. Center bars: from their edge. */
     margin_y: number;
   }
   export interface SolPlugin {
@@ -55,6 +55,8 @@ const DECLARATIONS: &str = r#"
     revision: number;
     panels: SolPanel[];
     plugins: SolPlugin[];
+    /** The main window should switch to `page` (empty: stay). `id` goes up per request. */
+    page_request: { id: number; page: string };
   }
   export function state(): SolState;
   /** Resolves with the new revision as soon as it differs from `seen`. */
@@ -68,11 +70,13 @@ const DECLARATIONS: &str = r#"
   /** Moves a plugin to another panel (ignored for a place it doesn't allow). */
   export function set_plugin_place(id: string, place: Place): void;
   export function set_panel(place: Place, enabled: boolean): void;
-  /** Logical px, clamped to 240–1600 × 120–1000; `height` is ignored for the sidebar. */
+  /** Logical px, clamped to 240–1600 × 120–1000; `height` is ignored for sidebars. */
   export function set_size(place: Place, width: number, height: number): void;
   /** Logical px, 0–400. */
   export function set_margins(place: Place, margin_x: number, margin_y: number): void;
   export function platform(): "windows" | "macos" | "linux";
+  /** Quits Sol (hotkeys stop, the tray icon goes away). */
+  export function quit(): void;
 "#;
 
 const PLATFORM: &str = if cfg!(windows) {
@@ -84,7 +88,7 @@ const PLATFORM: &str = if cfg!(windows) {
 };
 
 fn place(args: &gpui_shell::HostArguments, i: usize) -> Result<Place, HostError> {
-    Place::parse(args.string(i)?).ok_or_else(|| HostError::from("place must be \"left\", \"top\" or \"bottom\""))
+    Place::parse(args.string(i)?).ok_or_else(|| HostError::from("place must be \"left\", \"right\", \"top\" or \"bottom\""))
 }
 
 pub fn sol_module(state: &Shared) -> HostModule {
@@ -142,5 +146,6 @@ pub fn sol_module(state: &Shared) -> HostModule {
             }),
         )
         .function("platform", |_| Ok(PLATFORM.into()))
+        .function("quit", push(state, |_| Ok(Command::Quit)))
         .declarations(DECLARATIONS)
 }

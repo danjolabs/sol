@@ -1,8 +1,8 @@
 //! The Sol host: three panel windows, their hotkeys, plugin loading, and
 //! summon / dismiss with focus returned to the app underneath.
 //!
-//! Places (PRD H3): a full-height **left sidebar** and two **center bars**, top
-//! and bottom, each summoned and dismissed by its own hotkey. Plus a normal
+//! Places (PRD H3): full-height **left and right sidebars** and two **center
+//! bars**, top and bottom, each summoned and dismissed by its own hotkey. Plus a normal
 //! **main window** (`ui/main/`, JS) with Settings and a page per plugin;
 //! closing it leaves Sol running, and `sol` / `sol://app/show` reopens it.
 //!
@@ -41,7 +41,7 @@ use crate::{
     native::{self, NativeHandle},
     pomodoro,
     revision::Revision,
-    win::{self, Chord, Hotkey},
+    win::{self, Chord, Hotkey, Tray, TrayAction},
 };
 pub use control::unregister_scheme;
 use panel::PanelRoot;
@@ -64,12 +64,13 @@ pub const SCRATCHPAD: &str = "scratchpad";
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Place {
     Left,
+    Right,
     Top,
     Bottom,
 }
 
 impl Place {
-    pub const ALL: [Place; 3] = [Place::Left, Place::Top, Place::Bottom];
+    pub const ALL: [Place; 4] = [Place::Left, Place::Right, Place::Top, Place::Bottom];
 
     pub fn index(self) -> usize {
         self as usize
@@ -77,6 +78,7 @@ impl Place {
     pub fn as_str(self) -> &'static str {
         match self {
             Place::Left => "left",
+            Place::Right => "right",
             Place::Top => "top",
             Place::Bottom => "bottom",
         }
@@ -84,6 +86,7 @@ impl Place {
     pub fn label(self) -> &'static str {
         match self {
             Place::Left => "left sidebar",
+            Place::Right => "right sidebar",
             Place::Top => "center top",
             Place::Bottom => "center bottom",
         }
@@ -91,20 +94,22 @@ impl Place {
     pub fn parse(s: &str) -> Option<Self> {
         match s {
             "left" => Some(Place::Left),
+            "right" => Some(Place::Right),
             "top" => Some(Place::Top),
             "bottom" => Some(Place::Bottom),
             _ => None,
         }
     }
-    /// The left sidebar: full height, sized by width only.
+    /// A sidebar: full height, sized by width only.
     pub fn is_side(self) -> bool {
-        self == Place::Left
+        matches!(self, Place::Left | Place::Right)
     }
     /// Tried in order when settings name no hotkey. `Ctrl+Alt+Space` and
     /// `Ctrl+Alt+K` were taken on the owner's machine during the spike.
     fn default_hotkeys(self) -> &'static [&'static str] {
         match self {
             Place::Left => &["Ctrl+Alt+H", "Ctrl+Alt+Y"],
+            Place::Right => &["Ctrl+Alt+J", "Ctrl+Alt+Space"],
             Place::Top => &["Ctrl+Alt+U", "Ctrl+Alt+K"],
             Place::Bottom => &["Ctrl+Alt+M", "Ctrl+Alt+N"],
         }
@@ -166,13 +171,13 @@ pub struct Panel {
     pub place: Place,
     /// Off: the hotkey is ignored and the panel stays hidden.
     pub enabled: bool,
-    /// Sidebar: from the left edge. Center bars are centered, so unused.
+    /// Sidebars: from the edge they're docked to. Center bars are centered, so unused.
     pub margin_x: f32,
-    /// Sidebar: from the top and bottom of the work area. Center bars: from their edge.
+    /// Sidebars: from the top and bottom of the work area. Center bars: from their edge.
     pub margin_y: f32,
-    /// Logical px. Dragged from the panel's inner edge; for the sidebar, the expanded width.
+    /// Logical px. Dragged from the panel's inner edge.
     pub width: f32,
-    /// Center bars only (the sidebar is full height).
+    /// Center bars only (sidebars are full height).
     pub height: f32,
     pub active: String,
     pub shown: bool,
@@ -219,10 +224,10 @@ impl Panel {
         let (aw, ah) = (a.right - a.left, a.bottom - a.top);
         let (mx, my) = (px(self.margin_x), px(self.margin_y));
         match self.place {
-            Place::Left => {
+            Place::Left | Place::Right => {
                 let w = px(self.width).min(aw - mx);
                 let h = (ah - 2 * my).max(px(MIN_HEIGHT));
-                let left = a.left + mx;
+                let left = if self.place == Place::Left { a.left + mx } else { a.right - mx - w };
                 win::Rect { left, top: a.top + my, right: left + w, bottom: a.top + my + h }
             }
             Place::Top | Place::Bottom => {
@@ -268,7 +273,7 @@ pub enum Command {
     Activate(String),
     NextPlugin(Place, isize),
     SetPanel(Place, bool),
-    /// Logical px (`height` is ignored for the sidebar). Sent when a resize drag ends.
+    /// Logical px (`height` is ignored for sidebars). Sent when a resize drag ends.
     SetSize {
         place: Place,
         width: f32,
@@ -280,14 +285,18 @@ pub enum Command {
         margin_x: f32,
         margin_y: f32,
     },
-    /// Opens the main window, or brings it to the front.
-    ShowMain,
+    /// Opens the main window, or brings it to the front; on a page if given
+    /// (`"settings"`, a plugin id, …).
+    ShowMain(Option<String>),
     Quit,
 }
 
 pub struct SolState {
     pub plugins: Vec<PluginInfo>,
-    pub panels: [Panel; 3],
+    pub panels: [Panel; 4],
+    /// The main window should switch to this page: (request id, page). The id
+    /// goes up on every request so the script can tell a new one from an old one.
+    pub page_request: (u64, String),
     pub log: VecDeque<String>,
     commands: VecDeque<Command>,
     /// Bumped on any change a view shows.
@@ -336,7 +345,7 @@ impl SolState {
                     source: Source::Rust,
                     place: Place::Left,
                     // A note wants the full height.
-                    places: vec![Place::Left],
+                    places: vec![Place::Left, Place::Right],
                     needs_focus: true,
                     enabled: true,
                     loaded: false,
@@ -355,6 +364,7 @@ impl SolState {
                 },
             ],
             panels: Place::ALL.map(Panel::new),
+            page_request: (0, String::new()),
             log: VecDeque::new(),
             commands: VecDeque::new(),
             revision: Arc::default(),
@@ -482,6 +492,7 @@ impl SolState {
         json!({
             "revision": self.revision.get() as f64,
             "panels": self.panels.iter().map(Panel::snapshot).collect::<Vec<_>>(),
+            "page_request": { "id": self.page_request.0 as f64, "page": self.page_request.1 },
             "plugins": self.plugins.iter().map(|p| json!({
                 "id": p.id,
                 "name": p.name,
@@ -510,7 +521,7 @@ pub struct Host {
     store: SharedStore,
     runtime: Rc<ShellRuntime>,
     manager: RefCell<PluginManager>,
-    pub panels: [PanelHost; 3],
+    pub panels: [PanelHost; 4],
     /// The main window, while it is open.
     main: RefCell<Option<AnyWindowHandle>>,
 }
@@ -600,7 +611,8 @@ pub fn start(
         PanelHost { window, root: root_slot.expect("panel root"), hotkey: Arc::new(Hotkey::default()) }
     });
 
-    register_hotkeys(&state, &panels);
+    let tray = Arc::new(Tray::default());
+    register_hotkeys(&state, &panels, tray.clone());
 
     let host = Rc::new(Host {
         state: state.clone(),
@@ -616,6 +628,7 @@ pub fn start(
         spawn_hotkey_loop(host.clone(), place, cx);
     }
     spawn_command_loop(host.clone(), cx);
+    spawn_tray_loop(host.clone(), tray, cx);
     spawn_sync(host.clone(), cx);
 
     match control::serve() {
@@ -637,8 +650,9 @@ pub fn start(
 }
 
 /// Registers each place's chord: the one from settings, else the defaults in order.
-fn register_hotkeys(state: &Shared, panels: &[PanelHost; 3]) {
-    let mut parse_errors: Vec<Option<String>> = vec![None; 3];
+/// (On the win thread, which also starts the tray icon.)
+fn register_hotkeys(state: &Shared, panels: &[PanelHost; 4], tray: Arc<Tray>) {
+    let mut parse_errors: Vec<Option<String>> = vec![None; Place::ALL.len()];
     let slots: Vec<(Vec<Chord>, Arc<Hotkey>)> = Place::ALL
         .iter()
         .map(|&place| {
@@ -656,7 +670,7 @@ fn register_hotkeys(state: &Shared, panels: &[PanelHost; 3]) {
             (candidates, panels[place.index()].hotkey.clone())
         })
         .collect();
-    let results = win::spawn_hotkeys(slots);
+    let results = win::spawn_win_thread(slots, tray);
     let mut s = state.borrow_mut();
     for place in Place::ALL {
         let result = match parse_errors[place.index()].take() {
@@ -975,9 +989,17 @@ impl Host {
                 // The border depends on whether the panel is flush with the edges.
                 self.panel(place).root.update(cx, |_, cx| cx.notify());
             }
-            Command::ShowMain => self.show_main(cx),
+            Command::ShowMain(page) => {
+                {
+                    let mut s = self.state.borrow_mut();
+                    s.page_request = (s.page_request.0 + 1, page.unwrap_or_default());
+                    s.revision.bump();
+                }
+                self.show_main(cx);
+            }
             Command::Quit => {
                 self.save_scratchpad(cx);
+                win::remove_tray();
                 cx.quit();
             }
         }
@@ -1128,6 +1150,26 @@ fn spawn_hotkey_loop(host: Rc<Host>, place: Place, cx: &mut App) {
 
 /// Runs queued commands on the main thread (plugins and views queue them,
 /// since a host function must not re-enter the JS engine).
+/// Runs what was picked from the tray icon (PRD H4).
+fn spawn_tray_loop(host: Rc<Host>, tray: Arc<Tray>, cx: &mut App) {
+    cx.spawn(async move |cx: &mut AsyncApp| {
+        let mut seen = tray.signal.get();
+        loop {
+            seen = tray.signal.changed(seen).await;
+            let actions: Vec<TrayAction> = tray.actions.lock().unwrap().drain(..).collect();
+            for action in actions {
+                let command = match action {
+                    TrayAction::Open => Command::ShowMain(None),
+                    TrayAction::Settings => Command::ShowMain(Some("settings".into())),
+                    TrayAction::Quit => Command::Quit,
+                };
+                cx.update(|cx| host.handle(command, cx));
+            }
+        }
+    })
+    .detach();
+}
+
 fn spawn_command_loop(host: Rc<Host>, cx: &mut App) {
     cx.spawn(async move |cx: &mut AsyncApp| {
         let signal = host.state.borrow().command_signal.clone();

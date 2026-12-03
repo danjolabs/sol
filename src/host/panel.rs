@@ -50,6 +50,7 @@ struct Drag {
 fn edges(place: Place) -> &'static [Edge] {
     match place {
         Place::Left => &[Edge::Right],
+        Place::Right => &[Edge::Left],
         Place::Top => &[Edge::Bottom, Edge::Left, Edge::Right],
         Place::Bottom => &[Edge::Top, Edge::Left, Edge::Right],
     }
@@ -196,6 +197,7 @@ impl Render for PanelRoot {
             .map(|el| match (flush, place) {
                 (false, _) => el.border_1(),
                 (true, Place::Left) => el.border_r_1(),
+                (true, Place::Right) => el.border_l_1(),
                 (true, Place::Top) => el.border_b_1().border_l_1().border_r_1(),
                 (true, Place::Bottom) => el.border_t_1().border_l_1().border_r_1(),
             })

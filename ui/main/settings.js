@@ -13,6 +13,7 @@ import { theme as t } from "./theme.js";
 /** @type {[Place, string, string][]} place, label, short label */
 const PLACES = [
   ["left", "Left sidebar", "Left"],
+  ["right", "Right sidebar", "Right"],
   ["top", "Center top", "Top"],
   ["bottom", "Center bottom", "Bottom"],
 ];
@@ -53,6 +54,26 @@ export default class Settings extends View {
         PLACES.map(([place]) => s.panels.find((p) => p.place === place))
           .filter((p) => p !== undefined)
           .map((p) => group(label(p.place), null, panelRows(p))),
+      )
+      .child(
+        group("Sol", null, [
+          settingRow(
+            "Quit Sol",
+            "Closing this window keeps Sol running in the tray. Quitting stops the hotkeys and panels.",
+            Button.new("quit")
+              .h(28)
+              .px(14)
+              .rounded(6)
+              .text_size(12)
+              .bg(t.chrome)
+              .border(1)
+              .border_color(t.border)
+              .text_color(t.error)
+              .hover((style) => style.bg(t.raised))
+              .on_click(() => sol.quit())
+              .child("Quit"),
+          ),
+        ]),
       );
   }
 }
@@ -89,7 +110,7 @@ function pluginRow(p) {
  * @param {SolPanel} p */
 function panelRows(p) {
   const { place, margin_x, margin_y, width, height } = p;
-  const side = place === "left";
+  const side = place === "left" || place === "right";
   /** @param {Partial<{ x: number, y: number }>} next */
   const margins = (next) => sol.set_margins(place, next.x ?? margin_x, next.y ?? margin_y);
   /** @param {Partial<{ w: number, h: number }>} next */
@@ -102,7 +123,9 @@ function panelRows(p) {
     settingRow("Enabled", hotkey, toggle(`panel-${place}`, p.enabled, (on) => sol.set_panel(place, on)), !p.hotkey),
     settingRow(
       "Width",
-      side ? "Also drag the panel's right edge (px)." : "Also drag the panel's left or right edge (px).",
+      side
+        ? `Also drag the panel's ${place === "left" ? "right" : "left"} edge (px).`
+        : "Also drag the panel's left or right edge (px).",
       stepper(`${place}-width`, width, (w) => resize({ w }), { min: 240, max: 1600, step: 20, reset: side ? 380 : 420 }),
     ),
   ];
@@ -124,7 +147,11 @@ function panelRows(p) {
   );
   if (side) {
     rows.push(
-      settingRow("Margin left", "Gap to the left edge of the screen (px).", stepper(`${place}-margin-x`, margin_x, (x) => margins({ x }))),
+      settingRow(
+        place === "left" ? "Margin left" : "Margin right",
+        `Gap to the ${place} edge of the screen (px).`,
+        stepper(`${place}-margin-x`, margin_x, (x) => margins({ x })),
+      ),
     );
   }
   return rows;

@@ -1,7 +1,8 @@
 // @ts-check
 // Sol's main window: an app-drawn title bar over a page list and the page.
 // Pages: one per plugin (the scratchpad, the pomodoro) and Settings.
-// Closing the window leaves Sol running; `sol` or `sol://app/show` reopens it.
+// Closing the window leaves Sol running (in the tray); the tray icon, `sol` or
+// `sol://app/show[/<page>]` reopens it.
 import { View, div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import * as sol from "sol";
@@ -27,12 +28,35 @@ export default class Main extends View {
   init(_props, cx) {
     /** @type {Page} */
     this.page = "scratchpad";
+    // Opened for a page (tray → Settings): start there.
+    const request = sol.state().page_request;
+    this.applyPage(request.page);
+    let seenRequest = request.id;
     /** @type {Record<Page, Entity>} */
     this.pages = {
       scratchpad: mount(cx, ScratchpadPage),
       pomodoro: mount(cx, PomodoroPage),
       settings: mount(cx, Settings),
     };
+    // Asked for a page while open (tray → Settings).
+    cx.spawn(async (cx) => {
+      let rev = 0;
+      for (;;) {
+        rev = await sol.changed(rev);
+        const { id, page } = sol.state().page_request;
+        if (id === seenRequest) continue;
+        seenRequest = id;
+        if (this.applyPage(page)) cx.notify();
+      }
+    });
+  }
+
+  /** Switches to `page` if it is one; returns whether it did. @param {string} page */
+  applyPage(page) {
+    const known = PAGES.find((p) => p.page === page);
+    if (!known || known.page === this.page) return false;
+    this.page = known.page;
+    return true;
   }
 
   render() {
