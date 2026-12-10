@@ -4,7 +4,7 @@
 //! icon, `sol` or `sol://app/show[/<page>]` reopens it.
 
 use gpui_kit::{
-    AnyView, AppContext as _, Context, InteractiveElement as _, IntoElement, ParentElement as _, Render,
+    AnyElement, AnyView, AppContext as _, Context, InteractiveElement as _, IntoElement, ParentElement as _, Render,
     SharedString, StatefulInteractiveElement as _, Styled as _, Window, WindowControlArea, div,
     prelude::FluentBuilder as _, px, rgb, rgba,
 };
@@ -37,6 +37,7 @@ impl MainView {
                 Some(PageEntry { id: tool.entry.id, label: page.label, view: (page.make)(window, cx) })
             })
             .collect();
+        // Last: the nav pins it to the bottom.
         let settings = cx.new(|cx| SettingsView::new(state.clone(), cx));
         pages.push(PageEntry { id: "settings", label: "Settings", view: settings.into() });
 
@@ -74,27 +75,56 @@ impl MainView {
         }
     }
 
+    /// The tools' pages, scrolling if there are many, and Settings pinned
+    /// below them under a hairline. (Settings is the last of `pages`.)
     fn nav(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        div().size_full().flex().flex_col().p(px(8.)).gap(px(2.)).children(self.pages.iter().enumerate().map(
-            |(index, page)| {
-                let on = index == self.page;
+        let settings = self.pages.len() - 1;
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .child(
                 div()
-                    .id(SharedString::from(format!("nav-{}", page.id)))
-                    .px(px(8.))
-                    .py(px(5.))
-                    .rounded(px(5.))
-                    .text_size(px(13.))
-                    .truncate()
-                    .map(|el| if on { el.bg(rgba(theme::SELECTED)) } else { el })
-                    .text_color(rgb(if on { theme::FOREGROUND } else { theme::MUTED }))
-                    .hover(|s| s.bg(rgba(theme::HOVER)).text_color(rgb(theme::FOREGROUND)))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.page = index;
-                        cx.notify();
-                    }))
-                    .child(page.label)
-            },
-        ))
+                    .id("nav-tools")
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .flex()
+                    .flex_col()
+                    .p(px(8.))
+                    .gap(px(2.))
+                    .children((0..settings).map(|index| self.nav_item(index, cx))),
+            )
+            .child(
+                div()
+                    .flex_none()
+                    .p(px(8.))
+                    .border_t_1()
+                    .border_color(rgb(theme::BORDER))
+                    .child(self.nav_item(settings, cx)),
+            )
+    }
+
+    fn nav_item(&self, index: usize, cx: &mut Context<Self>) -> AnyElement {
+        let page = &self.pages[index];
+        let on = index == self.page;
+        div()
+            .id(SharedString::from(format!("nav-{}", page.id)))
+            .flex_none()
+            .px(px(8.))
+            .py(px(5.))
+            .rounded(px(5.))
+            .text_size(px(13.))
+            .truncate()
+            .map(|el| if on { el.bg(rgba(theme::SELECTED)) } else { el })
+            .text_color(rgb(if on { theme::FOREGROUND } else { theme::MUTED }))
+            .hover(|s| s.bg(rgba(theme::HOVER)).text_color(rgb(theme::FOREGROUND)))
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.page = index;
+                cx.notify();
+            }))
+            .child(page.label)
+            .into_any_element()
     }
 }
 

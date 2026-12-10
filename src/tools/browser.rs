@@ -93,7 +93,7 @@ pub fn tool() -> Tool {
             id: "browser",
             name: "Browser",
             place: Place::Right,
-            places: &Place::ALL,
+            places: &[Place::Left, Place::Right],
             needs_focus: true,
         },
         view: Box::new(move |window, cx| Rc::new(cx.new(|cx| Browser::new(state.clone(), window, cx)))),
