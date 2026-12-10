@@ -6,7 +6,8 @@ publish = false
 default-run = "sol"
 
 [dependencies]
-gpui-shell = { version = "=0.13.0", default-features = false, features = ["quickjs", "webview"] }
+# GPUI (the Fast engine), GPUI Base (inputs, theme) and the platform. Defaults
+# to the `gpui-pre` engine, so turn defaults off to stay on GPUI Fast only.
 gpui-kit = { version = "=0.13.0", default-features = false, features = ["gpui-fast"] }
 anyhow = "1"
 raw-window-handle = "0.6"
@@ -30,6 +31,3 @@ windows-sys = { version = "0.61", features = [
     "Win32_UI_Shell",
     "Win32_UI_WindowsAndMessaging",
 ] }
-
-[profile.dev.package.quickjs-jit-sys]
-opt-level = 3

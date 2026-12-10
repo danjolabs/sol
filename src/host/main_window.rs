@@ -3,7 +3,7 @@
 //! Settings. Closing the window leaves Sol running (in the tray); the tray
 //! icon, `sol` or `sol://app/show[/<page>]` reopens it.
 
-use gpui_shell::gpui::{
+use gpui_kit::{
     AnyView, AppContext as _, Context, InteractiveElement as _, IntoElement, ParentElement as _, Render,
     SharedString, StatefulInteractiveElement as _, Styled as _, Window, WindowControlArea, div,
     prelude::FluentBuilder as _, px, rgb, rgba,

@@ -10,7 +10,7 @@
 use std::{cell::RefCell, io, path::PathBuf, rc::Rc, sync::Arc, time::Duration};
 
 use gpui_kit::base::input::{InputEvent, Textarea, TextareaState};
-use gpui_shell::gpui::{
+use gpui_kit::{
     AnyView, App, AppContext as _, Context, Entity, FocusHandle, Focusable as _, IntoElement, ParentElement as _,
     Render, SharedString, Styled as _, Subscription, Window, div, px, rgb,
 };

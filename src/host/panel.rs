@@ -3,7 +3,7 @@
 
 use std::{collections::HashMap, rc::Rc};
 
-use gpui_shell::gpui::{
+use gpui_kit::{
     AnyElement, AppContext as _, Context, CursorStyle, DragMoveEvent, EmptyView, FocusHandle,
     FontWeight, InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton, ParentElement as _, Render,
     SharedString, StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _, px, rgb,

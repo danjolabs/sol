@@ -16,7 +16,7 @@ mod tools;
 mod revision;
 mod win;
 
-use gpui_shell::gpui::App;
+use gpui_kit::App;
 
 use host::control_client;
 
@@ -62,8 +62,8 @@ fn main() {
         let theme = gpui_kit::base::Theme::global_mut(cx);
         theme.appearance = gpui_kit::base::ThemeAppearance::Light;
         theme.tokens.colors = gpui_kit::base::ColorTokens::light();
-        theme.tokens.colors.surface = gpui_shell::gpui::rgb(0xffffff).into();
-        theme.tokens.colors.border = gpui_shell::gpui::rgb(0xe4e4e7).into();
+        theme.tokens.colors.surface = gpui_kit::rgb(0xffffff).into();
+        theme.tokens.colors.border = gpui_kit::rgb(0xe4e4e7).into();
 
         host::start(state, tools, startup_command, cx);
     });

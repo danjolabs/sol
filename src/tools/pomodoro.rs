@@ -8,12 +8,10 @@ use std::{
     time::{Duration, Instant},
 };
 
-use gpui_shell::{
-    gpui::{
-        App, AppContext as _, Context, FocusHandle, FontWeight, InteractiveElement as _, IntoElement,
-        ParentElement as _, Render, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
-        prelude::FluentBuilder as _, px, relative, rgb,
-    },
+use gpui_kit::{
+    App, AppContext as _, Context, FocusHandle, FontWeight, InteractiveElement as _, IntoElement,
+    ParentElement as _, Render, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
+    prelude::FluentBuilder as _, px, relative, rgb,
 };
 
 use super::{Entry, Page, Tool, ToolView};
@@ -289,8 +287,8 @@ impl Render for PomodoroView {
     }
 }
 
-impl ToolView for gpui_shell::gpui::Entity<PomodoroView> {
-    fn view(&self) -> gpui_shell::gpui::AnyView {
+impl ToolView for gpui_kit::Entity<PomodoroView> {
+    fn view(&self) -> gpui_kit::AnyView {
         self.clone().into()
     }
 

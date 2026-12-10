@@ -21,7 +21,7 @@ use std::{
     sync::{Arc, Mutex, mpsc},
 };
 
-use gpui_shell::gpui::{App, AsyncApp};
+use gpui_kit::{App, AsyncApp};
 use serde_json::{Value, json};
 
 use super::{Command, Host, Place, control_client::SCHEME};

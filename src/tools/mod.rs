@@ -8,7 +8,7 @@
 
 use std::rc::Rc;
 
-use gpui_shell::gpui::{AnyView, App, FocusHandle, Window};
+use gpui_kit::{AnyView, App, FocusHandle, Window};
 
 use crate::host::Place;
 

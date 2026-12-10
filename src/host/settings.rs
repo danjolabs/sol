@@ -5,7 +5,7 @@
 
 use std::rc::Rc;
 
-use gpui_shell::gpui::{
+use gpui_kit::{
     AnyElement, App, ClickEvent, Context, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _,
     Render, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _,
     px, rgb, rgba,

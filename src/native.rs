@@ -1,7 +1,7 @@
 //! Native window plumbing: the HWND behind a GPUI window, frame removal,
 //! and the chime. No-ops off Windows.
 
-use gpui_shell::gpui::Window;
+use gpui_kit::Window;
 
 /// Opaque native window id (HWND on Windows).
 pub type NativeHandle = isize;
@@ -26,7 +26,7 @@ mod imp {
         },
     };
 
-    pub fn native_handle(window: &gpui_shell::gpui::Window) -> Option<NativeHandle> {
+    pub fn native_handle(window: &gpui_kit::Window) -> Option<NativeHandle> {
         match HasWindowHandle::window_handle(window).ok()?.as_raw() {
             RawWindowHandle::Win32(h) => Some(h.hwnd.get()),
             _ => None,
@@ -85,7 +85,7 @@ mod imp {
 #[cfg(not(windows))]
 mod imp {
     use super::NativeHandle;
-    pub fn native_handle(_: &gpui_shell::gpui::Window) -> Option<NativeHandle> {
+    pub fn native_handle(_: &gpui_kit::Window) -> Option<NativeHandle> {
         None
     }
     pub fn make_borderless(_: NativeHandle) {}

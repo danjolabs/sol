@@ -27,11 +27,9 @@ use std::{
     time::Duration,
 };
 
-use gpui_shell::{
-    gpui::{
-        AnyWindowHandle, App, AppContext as _, AsyncApp, Bounds, Entity, TitlebarOptions,
-        Task, WindowBackgroundAppearance, WindowBounds, WindowKind, WindowOptions, point, px, size,
-    },
+use gpui_kit::{
+    AnyWindowHandle, App, AppContext as _, AsyncApp, Bounds, Entity, TitlebarOptions,
+    Task, WindowBackgroundAppearance, WindowBounds, WindowKind, WindowOptions, point, px, size,
 };
 use serde_json::{Value, json};
 
