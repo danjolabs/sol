@@ -9,11 +9,12 @@ default-run = "sol"
 # Same stack the M1 spike measured (gpui-kit-playground, PR #2). `webview` is what
 # switches gpui-shell onto GPUI Fast; Sol doesn't use a WebView itself, so try
 # dropping it once the prototype settles.
-gpui-shell = { version = "=0.11.0", default-features = false, features = ["quickjs", "webview"] }
-# Must match the GPUI Fast gpui-shell 0.11.0 uses (gpui-shell re-exports `gpui`, not the platform).
-gpui_platform = { package = "gpui-fast-platform", version = "=0.1.19", features = ["font-kit", "runtime_shaders"] }
+gpui-shell = { version = "=0.13.0", default-features = false, features = ["quickjs", "webview"] }
+# Must match the GPUI Fast gpui-shell 0.13.0 uses (gpui-shell re-exports `gpui`, not the platform).
+gpui_platform = { package = "gpui-fast-platform", version = "=0.1.22", features = ["font-kit", "runtime_shaders"] }
 # Same crate instance gpui-shell uses: the Textarea and the global theme.
-gpui-base = { version = "=0.11.0", features = ["gpui-fast"] }
+# Defaults to the `gpui-pre` backend since 0.13, so turn defaults off to stay on GPUI Fast only.
+gpui-base = { version = "=0.13.0", default-features = false, features = ["gpui-fast"] }
 anyhow = "1"
 raw-window-handle = "0.6"
 event-listener = "5"

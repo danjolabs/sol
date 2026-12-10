@@ -31,7 +31,7 @@ use gpui_shell::{
     ShellRoot, ShellRuntime,
     gpui::{
         AnyView, AnyWindowHandle, App, AppContext as _, AsyncApp, Bounds, Entity, TitlebarOptions,
-        WindowBackgroundAppearance, WindowBounds, WindowKind, WindowOptions, point, px, size,
+        Task, WindowBackgroundAppearance, WindowBounds, WindowKind, WindowOptions, point, px, size,
     },
     plugin::PluginManager,
 };
@@ -522,8 +522,17 @@ pub struct Host {
     runtime: Rc<ShellRuntime>,
     manager: RefCell<PluginManager>,
     pub panels: [PanelHost; 4],
-    /// The main window, while it is open.
-    main: RefCell<Option<AnyWindowHandle>>,
+    /// The main window, while it is open (shared with the task opening it).
+    main: Rc<RefCell<MainWindow>>,
+}
+
+/// Where the main window is. Windows open on a later turn of the loop, so
+/// there is a moment when it is asked for but not there yet.
+#[derive(Clone, Copy)]
+enum MainWindow {
+    Closed,
+    Opening,
+    Open(AnyWindowHandle),
 }
 
 fn main_window_options(cx: &App) -> WindowOptions {
@@ -571,6 +580,9 @@ pub fn export_modules(state: &Shared, store: &SharedStore, timer: &pomodoro::Sha
 /// Opens the main window and the (hidden) panel windows, loads the enabled
 /// plugins, registers the hotkeys, serves the control pipe and starts the
 /// loops. `startup_command` is a `sol://` URL Sol was launched with.
+///
+/// Windows open on a later turn of the loop, so everything after them waits
+/// in a task.
 pub fn start(
     state: Shared,
     store: SharedStore,
@@ -587,30 +599,57 @@ pub fn start(
 
     // First: Windows applies the launcher's show command (e.g. "start
     // minimized") to a process's first window, and that must not be a panel.
-    let main = open_main_window(&runtime, cx);
+    // (Windows open in the order they are asked for.)
+    let opening_main = open_main_window(&runtime, cx);
+    let opening_panels = Place::ALL.map(|place| open_panel(&state, place, cx));
 
-    let panels = Place::ALL.map(|place| {
-        let root_state = state.clone();
-        let mut root_slot = None;
-        let window: AnyWindowHandle = cx
-            .open_window(panel_options(cx), |window, cx| {
-                let root = cx.new(|cx| PanelRoot::new(root_state, place, cx));
-                root_slot = Some(root.clone());
-                cx.new(|cx| ShellRoot::new(root.into(), window, cx))
-            })
-            .expect("open Sol panel window")
-            .into();
-        let hwnd = window.update(cx, |_, window, _| native::native_handle(window)).ok().flatten();
-        if let Some(hwnd) = hwnd {
-            native::make_borderless(hwnd);
+    cx.spawn(async move |cx| {
+        let main = opening_main.await;
+        let mut panels = Vec::with_capacity(Place::ALL.len());
+        for opening in opening_panels {
+            panels.push(opening.await);
         }
-        let mut s = state.borrow_mut();
-        let panel = s.panel_mut(place);
-        panel.hwnd = hwnd;
-        panel.apply_dock();
-        PanelHost { window, root: root_slot.expect("panel root"), hotkey: Arc::new(Hotkey::default()) }
-    });
+        let panels: [PanelHost; 4] = panels.try_into().unwrap_or_else(|_| unreachable!("one panel per place"));
+        cx.update(|cx| finish_start(state, store, runtime, manager, main, panels, startup_command, cx));
+    })
+    .detach();
+}
 
+/// Opens a (hidden) panel window and docks it.
+fn open_panel(state: &Shared, place: Place, cx: &mut App) -> Task<PanelHost> {
+    let root = cx.new(|cx| PanelRoot::new(state.clone(), place, cx));
+    let view = root.clone();
+    let opening =
+        cx.open_window(panel_options(cx), move |window, cx| cx.new(|cx| ShellRoot::new(view.into(), window, cx)));
+    let state = state.clone();
+    cx.spawn(async move |cx| {
+        let window: AnyWindowHandle = opening.await.expect("open Sol panel window").into();
+        cx.update(|cx| {
+            let hwnd = window.update(cx, |_, window, _| native::native_handle(window)).ok().flatten();
+            if let Some(hwnd) = hwnd {
+                native::make_borderless(hwnd);
+            }
+            let mut s = state.borrow_mut();
+            let panel = s.panel_mut(place);
+            panel.hwnd = hwnd;
+            panel.apply_dock();
+            PanelHost { window, root, hotkey: Arc::new(Hotkey::default()) }
+        })
+    })
+}
+
+/// The rest of [`start`], once the windows are open.
+#[allow(clippy::too_many_arguments)]
+fn finish_start(
+    state: Shared,
+    store: SharedStore,
+    runtime: Rc<ShellRuntime>,
+    manager: PluginManager,
+    main: Option<AnyWindowHandle>,
+    panels: [PanelHost; 4],
+    startup_command: Option<String>,
+    cx: &mut App,
+) {
     let tray = Arc::new(Tray::default());
     register_hotkeys(&state, &panels, tray.clone());
 
@@ -620,7 +659,7 @@ pub fn start(
         runtime,
         manager: RefCell::new(manager),
         panels,
-        main: RefCell::new(main),
+        main: Rc::new(RefCell::new(main.map_or(MainWindow::Closed, MainWindow::Open))),
     });
     host.discover_and_load(cx);
 
@@ -694,8 +733,8 @@ fn register_hotkeys(state: &Shared, panels: &[PanelHost; 4], tray: Arc<Tray>) {
 }
 
 /// Opens the main window on the `ui/main` script app. Debug builds hot-reload
-/// it and refresh its editor typings.
-fn open_main_window(runtime: &Rc<ShellRuntime>, cx: &mut App) -> Option<AnyWindowHandle> {
+/// it and refresh its editor typings. The task ends once it is open.
+fn open_main_window(runtime: &Rc<ShellRuntime>, cx: &mut App) -> Task<Option<AnyWindowHandle>> {
     let dir = main_ui_dir();
     if cfg!(debug_assertions)
         && let Err(error) = runtime.write_type_declarations(&dir)
@@ -703,31 +742,34 @@ fn open_main_window(runtime: &Rc<ShellRuntime>, cx: &mut App) -> Option<AnyWindo
         eprintln!("sol: could not write type declarations in {}: {error}", dir.display());
     }
     let load_runtime = runtime.clone();
-    let load_dir = dir.clone();
-    let window: AnyWindowHandle = match cx
-        .open_window(main_window_options(cx), move |window, cx| load_runtime.load(&load_dir, window, cx))
-    {
-        Ok(window) => window.into(),
-        Err(error) => {
-            eprintln!("sol: could not open the main window: {error:#}");
-            return None;
-        }
-    };
-    if cfg!(debug_assertions) {
-        let watch_runtime = runtime.clone();
-        let _ = window.update(cx, |view, window, cx| {
-            if let Ok(root) = view.downcast::<ShellRoot>() {
-                match watch_runtime.watch(&root, window, cx) {
-                    // Lives as long as the process.
-                    Ok(watcher) => std::mem::forget(watcher),
-                    Err(error) => eprintln!("sol: hot reload disabled: {error:#}"),
-                }
+    let opening =
+        cx.open_window(main_window_options(cx), move |window, cx| load_runtime.load(&dir, window, cx));
+    let watch_runtime = runtime.clone();
+    cx.spawn(async move |cx| {
+        let window: AnyWindowHandle = match opening.await {
+            Ok(window) => window.into(),
+            Err(error) => {
+                eprintln!("sol: could not open the main window: {error:#}");
+                return None;
             }
+        };
+        cx.update(|cx| {
+            if cfg!(debug_assertions) {
+                let _ = window.update(cx, |view, window, cx| {
+                    if let Ok(root) = view.downcast::<ShellRoot>() {
+                        match watch_runtime.watch(&root, window, cx) {
+                            // Lives as long as the process.
+                            Ok(watcher) => std::mem::forget(watcher),
+                            Err(error) => eprintln!("sol: hot reload disabled: {error:#}"),
+                        }
+                    }
+                });
+            }
+            let _ = window.update(cx, |_, window, _| window.activate_window());
+            cx.activate(true);
         });
-    }
-    let _ = window.update(cx, |_, window, _| window.activate_window());
-    cx.activate(true);
-    Some(window)
+        Some(window)
+    })
 }
 
 impl Host {
@@ -754,7 +796,12 @@ impl Host {
 
     /// Opens the main window, or brings it to the front (restoring it if minimized).
     fn show_main(&self, cx: &mut App) {
-        let existing = *self.main.borrow();
+        let existing = match *self.main.borrow() {
+            MainWindow::Open(window) => Some(window),
+            // It comes to the front when it opens.
+            MainWindow::Opening => return,
+            MainWindow::Closed => None,
+        };
         let hwnd = existing.and_then(|w| w.update(cx, |_, window, _| native::native_handle(window)).ok());
         match hwnd {
             Some(hwnd) => {
@@ -764,7 +811,16 @@ impl Host {
                 }
             }
             // Closed (or never opened): open a new one.
-            None => *self.main.borrow_mut() = open_main_window(&self.runtime, cx),
+            None => {
+                *self.main.borrow_mut() = MainWindow::Opening;
+                let opening = open_main_window(&self.runtime, cx);
+                let main = self.main.clone();
+                cx.spawn(async move |_| {
+                    let window = opening.await;
+                    *main.borrow_mut() = window.map_or(MainWindow::Closed, MainWindow::Open);
+                })
+                .detach();
+            }
         }
     }
 
