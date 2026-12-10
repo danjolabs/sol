@@ -1,35 +1,35 @@
-//! The scratchpad: one text, edited from two places — the sidebar tool (a
-//! Rust gpui-base `Textarea`, the editor the spike measured at ~4–5 ms per key
-//! up to 100k lines) and the main window's Scratchpad page (JS, through the
-//! `scratchpad` module). Both sync through `Store`, which owns the text and
-//! writes it to disk.
+//! The scratchpad: one text, edited from two places — the sidebar's editor (a
+//! gpui-base `Textarea`, the editor the spike measured at ~4–5 ms per key up
+//! to 100k lines) and the main window's Scratchpad page. Each editor hands
+//! its edits to `Store` once typing pauses, and takes the other's from it;
+//! the store owns the text and writes it to disk.
 //!
 //! Prototype storage: one file, `%APPDATA%\sol\scratchpad.md`. The jot-core
 //! workspace (one `<id>.md` per note) replaces it in PRD milestone 4.
 
-use std::{cell::RefCell, io, path::PathBuf, rc::Rc, sync::Arc};
+use std::{cell::RefCell, io, path::PathBuf, rc::Rc, sync::Arc, time::Duration};
 
-use gpui_kit::base::input::{Textarea, TextareaState};
-use gpui_shell::{
-    HostModule, HostValue,
-    gpui::{
-        AnyView, App, AppContext as _, Context, Entity, FocusHandle, Focusable as _, IntoElement,
-        ParentElement as _, Render, SharedString, Styled as _, Window, div,
-    },
+use gpui_kit::base::input::{InputEvent, Textarea, TextareaState};
+use gpui_shell::gpui::{
+    AnyView, App, AppContext as _, Context, Entity, FocusHandle, Focusable as _, IntoElement, ParentElement as _,
+    Render, SharedString, Styled as _, Subscription, Window, div, px, rgb,
 };
 
-use super::{Entry, Tool, ToolView};
+use super::{Entry, Page, Tool, ToolView};
 use crate::{
     host::{Place, data_dir},
     revision::Revision,
 };
 
-/// The scratchpad: the sidebar's editor, the main window's `scratchpad`
-/// module, and the text on disk.
+/// How long typing pauses before an editor hands its edits to the store.
+const HAND_OVER_AFTER: Duration = Duration::from_millis(250);
+
+/// The scratchpad: the sidebar's editor, the main window's page, and the
+/// text on disk.
 pub fn tool() -> Tool {
     let store = Store::open(data_dir().join("scratchpad.md"));
     let view_store = store.clone();
-    let save_store = store.clone();
+    let page_store = store.clone();
     Tool {
         entry: Entry {
             id: "scratchpad",
@@ -39,10 +39,15 @@ pub fn tool() -> Tool {
             places: &[Place::Left, Place::Right],
             needs_focus: true,
         },
-        modules: vec![module(&store)],
-        view: Box::new(move |window, cx| Rc::new(cx.new(|cx| Scratchpad::new(view_store.clone(), window, cx)))),
+        view: Box::new(move |window, cx| {
+            Rc::new(cx.new(|cx| Scratchpad::new(view_store.clone(), false, window, cx)))
+        }),
+        page: Some(Page {
+            label: "Scratchpad",
+            make: Box::new(move |window, cx| cx.new(|cx| Scratchpad::new(page_store.clone(), true, window, cx)).into()),
+        }),
         start: None,
-        save: Some(Box::new(move || Ok(save_store.borrow_mut().save()?))),
+        save: Some(Box::new(move || Ok(store.borrow_mut().save()?))),
     }
 }
 
@@ -93,75 +98,104 @@ impl Store {
     }
 }
 
-const DECLARATIONS: &str = r#"
-  /** The scratchpad text (shared with the sidebar's scratchpad). */
-  export function text(): string;
-  /** Replaces the text; saved to disk within about a second. */
-  export function set_text(text: string): void;
-  export function revision(): number;
-  /** Resolves with the new revision as soon as it differs from `seen`. */
-  export function changed(seen: number): Promise<number>;
-"#;
-
-/// The `scratchpad` JS module (the main window's Scratchpad page).
-fn module(store: &SharedStore) -> HostModule {
-    let read = store.clone();
-    let write = store.clone();
-    let rev = store.clone();
-    let revision = store.borrow().revision.clone();
-    HostModule::new("scratchpad")
-        .function("text", move |_| Ok(read.borrow().text().to_string().into()))
-        .function("set_text", move |args| {
-            let text = args.string(0)?.to_owned();
-            write.borrow_mut().set(text.into());
-            Ok(HostValue::Null)
-        })
-        .function("revision", move |_| Ok((rev.borrow().revision.get() as f64).into()))
-        .async_function("changed", move |args| {
-            let seen = args.number(0)? as u64;
-            let revision = revision.clone();
-            Ok(async move { Ok((revision.changed(seen).await as f64).into()) })
-        })
-        .declarations(DECLARATIONS)
-}
-
-/// The sidebar's scratchpad editor.
+/// An editor on the scratchpad text: the sidebar's, or the main window's
+/// page (`page`: larger, with a footer).
 struct Scratchpad {
     editor: Entity<TextareaState>,
     store: SharedStore,
     /// The text last exchanged with the store.
     synced: SharedString,
+    /// Counts edits, so only the last one in a burst hands the text over.
+    edits: u64,
+    page: bool,
+    _changes: Subscription,
 }
 
 impl Scratchpad {
-    fn new(store: SharedStore, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    fn new(store: SharedStore, page: bool, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let synced = store.borrow().text();
         let text = synced.clone();
         let editor = cx.new(|cx| TextareaState::new(window, cx).default_value(text));
-        Self { editor, store, synced }
+
+        // Our edits → the store, once typing pauses.
+        let changes = cx.subscribe_in(&editor, window, |this, _, event: &InputEvent, window, cx| {
+            if !matches!(event, InputEvent::Change) {
+                return;
+            }
+            this.edits += 1;
+            let edit = this.edits;
+            cx.spawn_in(window, async move |this, cx| {
+                cx.background_executor().timer(HAND_OVER_AFTER).await;
+                let _ = this.update(cx, |this, cx| {
+                    if this.edits == edit {
+                        this.hand_over(cx);
+                    }
+                });
+            })
+            .detach();
+        });
+
+        // The other editor's edits → here.
+        let revision = store.borrow().revision.clone();
+        cx.spawn_in(window, async move |this, cx| {
+            let mut seen = revision.get();
+            loop {
+                seen = revision.changed(seen).await;
+                if this.update_in(cx, |this, window, cx| this.take_over(window, cx)).is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
+
+        Self { editor, store, synced, edits: 0, page, _changes: changes }
     }
 
-    /// Pushes this editor's edits to the store, then takes the store's text if
-    /// another editor changed it.
-    fn sync(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// Hands this editor's text to the store if it changed.
+    fn hand_over(&mut self, cx: &mut Context<Self>) {
         let mine = self.editor.read(cx).value();
         if mine != self.synced {
             self.store.borrow_mut().set(mine.clone());
             self.synced = mine;
         }
+    }
+
+    /// Takes the store's text if the other editor changed it.
+    fn take_over(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let theirs = self.store.borrow().text();
         if theirs != self.synced {
-            let text = theirs.clone();
-            self.editor.update(cx, |editor, cx| editor.set_value(text, window, cx));
-            self.synced = theirs;
-            cx.notify();
+            self.synced = theirs.clone();
+            if theirs != self.editor.read(cx).value() {
+                self.editor.update(cx, |editor, cx| editor.set_value(theirs, window, cx));
+                cx.notify();
+            }
         }
     }
 }
 
 impl Render for Scratchpad {
     fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
-        div().size_full().p_2().text_sm().child(Textarea::new(&self.editor))
+        if !self.page {
+            return div().size_full().p_2().text_sm().child(Textarea::new(&self.editor));
+        }
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .child(div().flex_1().min_h_0().p(px(16.)).text_size(px(14.)).child(Textarea::new(&self.editor)))
+            .child(
+                div()
+                    .flex_none()
+                    .h(px(24.))
+                    .px(px(16.))
+                    .flex()
+                    .items_center()
+                    .border_t_1()
+                    .border_color(rgb(0xe4e4e7))
+                    .text_size(px(11.))
+                    .text_color(rgb(0x71717a))
+                    .child("Saved to %APPDATA%\\sol\\scratchpad.md · same text as the sidebar's scratchpad"),
+            )
     }
 }
 
@@ -174,7 +208,7 @@ impl ToolView for Entity<Scratchpad> {
         self.read(cx).editor.read(cx).focus_handle(cx)
     }
 
-    fn sync(&self, window: &mut Window, cx: &mut App) {
-        self.update(cx, |pad, cx| pad.sync(window, cx));
+    fn sync(&self, cx: &mut App) {
+        self.update(cx, |pad, cx| pad.hand_over(cx));
     }
 }

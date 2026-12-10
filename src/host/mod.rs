@@ -3,17 +3,19 @@
 //!
 //! Places (PRD H3): full-height **left and right sidebars** and two **center
 //! bars**, top and bottom, each summoned and dismissed by its own hotkey. Plus a normal
-//! **main window** (`ui/main/`, JS) with Settings and a page per tool;
+//! **main window** with Settings and a page per tool;
 //! closing it leaves Sol running, and `sol` / `sol://app/show` reopens it.
 //!
 //! - `panel.rs`: a panel window's root view (header, resize handles).
-//! - `module.rs`: the `sol` JS module for the main window.
+//! - `main_window.rs`, `settings.rs`, `theme.rs`: the main window and its Settings page.
 //! - `control.rs`, `control_client.rs`: `sol://` URLs and the control pipe.
 //! - this file: state, settings, the command queue, summon / dismiss.
 
 mod control;
 pub mod control_client;
-mod module;
+mod main_window;
+mod settings;
+mod theme;
 mod panel;
 
 use std::{
@@ -26,7 +28,6 @@ use std::{
 };
 
 use gpui_shell::{
-    ShellRoot, ShellRuntime,
     gpui::{
         AnyWindowHandle, App, AppContext as _, AsyncApp, Bounds, Entity, TitlebarOptions,
         Task, WindowBackgroundAppearance, WindowBounds, WindowKind, WindowOptions, point, px, size,
@@ -73,6 +74,23 @@ impl Place {
             Place::Right => "right",
             Place::Top => "top",
             Place::Bottom => "bottom",
+        }
+    }
+    /// As a heading: "Left sidebar".
+    pub fn label_title(self) -> &'static str {
+        match self {
+            Place::Left => "Left sidebar",
+            Place::Right => "Right sidebar",
+            Place::Top => "Center top",
+            Place::Bottom => "Center bottom",
+        }
+    }
+    pub fn short_label(self) -> &'static str {
+        match self {
+            Place::Left => "Left",
+            Place::Right => "Right",
+            Place::Top => "Top",
+            Place::Bottom => "Bottom",
         }
     }
     pub fn label(self) -> &'static str {
@@ -280,7 +298,7 @@ pub struct SolState {
     pub tools: Vec<ToolInfo>,
     pub panels: [Panel; 4],
     /// The main window should switch to this page: (request id, page). The id
-    /// goes up on every request so the script can tell a new one from an old one.
+    /// goes up on every request so the main window can tell a new one from an old one.
     pub page_request: (u64, String),
     pub log: VecDeque<String>,
     commands: VecDeque<Command>,
@@ -299,20 +317,6 @@ pub fn data_dir() -> PathBuf {
 
 fn settings_path() -> PathBuf {
     data_dir().join("settings.json")
-}
-
-/// `<name>/` next to the exe when packaged, else the crate's (development).
-fn resource_dir(name: &str) -> PathBuf {
-    std::env::current_exe()
-        .ok()
-        .and_then(|exe| exe.parent().map(|dir| dir.join(name)))
-        .filter(|dir| dir.is_dir())
-        .unwrap_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(name))
-}
-
-/// The main window's script app.
-fn main_ui_dir() -> PathBuf {
-    resource_dir("ui").join("main")
 }
 
 impl SolState {
@@ -479,9 +483,8 @@ pub struct PanelHost {
 /// Everything the main-thread loops need.
 pub struct Host {
     pub state: Shared,
-    runtime: Rc<ShellRuntime>,
-    /// The built-in tools' Rust sides (their `start` already taken).
-    tools: Vec<Tool>,
+    /// The tools (their `start` already taken).
+    tools: Rc<Vec<Tool>>,
     pub panels: [PanelHost; 4],
     /// The main window, while it is open (shared with the task opening it).
     main: Rc<RefCell<MainWindow>>,
@@ -499,7 +502,7 @@ enum MainWindow {
 fn main_window_options(cx: &App) -> WindowOptions {
     WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(Bounds::centered(None, size(px(960.), px(640.)), cx))),
-        // The system title bar is hidden on Windows and macOS; the script draws
+        // The system title bar is hidden on Windows and macOS; `MainView` draws
         // its own (drag strip + caption buttons).
         titlebar: Some(TitlebarOptions {
             title: Some("Sol".into()),
@@ -529,15 +532,6 @@ fn panel_options(cx: &App) -> WindowOptions {
     }
 }
 
-/// The JS modules the main window's script imports (registered process-wide,
-/// before the runtime exists).
-pub fn export_modules(state: &Shared, tools: &[Tool]) {
-    gpui_shell::export_module(module::sol_module(state)).expect("register sol module");
-    for module in tools.iter().flat_map(|p| &p.modules) {
-        gpui_shell::export_module(module.clone()).expect("register tool module");
-    }
-}
-
 /// Starts the built-in tools' Rust sides, opens the main window and the
 /// (hidden) panel windows, loads the enabled tools, registers the hotkeys, serves the control pipe and starts the
 /// loops. `startup_command` is a `sol://` URL Sol was launched with.
@@ -546,7 +540,6 @@ pub fn export_modules(state: &Shared, tools: &[Tool]) {
 /// in a task.
 pub fn start(
     state: Shared,
-    runtime: Rc<ShellRuntime>,
     mut tools: Vec<Tool>,
     startup_command: Option<String>,
     cx: &mut App,
@@ -559,7 +552,8 @@ pub fn start(
     // First: Windows applies the launcher's show command (e.g. "start
     // minimized") to a process's first window, and that must not be a panel.
     // (Windows open in the order they are asked for.)
-    let opening_main = open_main_window(&runtime, cx);
+    let tools = Rc::new(tools);
+    let opening_main = open_main_window(&state, &tools, cx);
     let opening_panels = Place::ALL.map(|place| open_panel(&state, place, cx));
 
     cx.spawn(async move |cx| {
@@ -569,7 +563,7 @@ pub fn start(
             panels.push(opening.await);
         }
         let panels: [PanelHost; 4] = panels.try_into().unwrap_or_else(|_| unreachable!("one panel per place"));
-        cx.update(|cx| finish_start(state, runtime, tools, main, panels, startup_command, cx));
+        cx.update(|cx| finish_start(state, tools, main, panels, startup_command, cx));
     })
     .detach();
 }
@@ -578,8 +572,7 @@ pub fn start(
 fn open_panel(state: &Shared, place: Place, cx: &mut App) -> Task<PanelHost> {
     let root = cx.new(|cx| PanelRoot::new(state.clone(), place, cx));
     let view = root.clone();
-    let opening =
-        cx.open_window(panel_options(cx), move |window, cx| cx.new(|cx| ShellRoot::new(view.into(), window, cx)));
+    let opening = cx.open_window(panel_options(cx), move |_, _| view);
     let state = state.clone();
     cx.spawn(async move |cx| {
         let window: AnyWindowHandle = opening.await.expect("open Sol panel window").into();
@@ -601,8 +594,7 @@ fn open_panel(state: &Shared, place: Place, cx: &mut App) -> Task<PanelHost> {
 #[allow(clippy::too_many_arguments)]
 fn finish_start(
     state: Shared,
-    runtime: Rc<ShellRuntime>,
-    tools: Vec<Tool>,
+    tools: Rc<Vec<Tool>>,
     main: Option<AnyWindowHandle>,
     panels: [PanelHost; 4],
     startup_command: Option<String>,
@@ -613,7 +605,6 @@ fn finish_start(
 
     let host = Rc::new(Host {
         state: state.clone(),
-        runtime,
         tools,
         panels,
         main: Rc::new(RefCell::new(main.map_or(MainWindow::Closed, MainWindow::Open))),
@@ -689,19 +680,13 @@ fn register_hotkeys(state: &Shared, panels: &[PanelHost; 4], tray: Arc<Tray>) {
     }
 }
 
-/// Opens the main window on the `ui/main` script app. Debug builds hot-reload
-/// it and refresh its editor typings. The task ends once it is open.
-fn open_main_window(runtime: &Rc<ShellRuntime>, cx: &mut App) -> Task<Option<AnyWindowHandle>> {
-    let dir = main_ui_dir();
-    if cfg!(debug_assertions)
-        && let Err(error) = runtime.write_type_declarations(&dir)
-    {
-        eprintln!("sol: could not write type declarations in {}: {error}", dir.display());
-    }
-    let load_runtime = runtime.clone();
-    let opening =
-        cx.open_window(main_window_options(cx), move |window, cx| load_runtime.load(&dir, window, cx));
-    let watch_runtime = runtime.clone();
+/// Opens the main window and brings it to the front. The task ends once it is open.
+fn open_main_window(state: &Shared, tools: &Rc<Vec<Tool>>, cx: &mut App) -> Task<Option<AnyWindowHandle>> {
+    let state = state.clone();
+    let tools = tools.clone();
+    let opening = cx.open_window(main_window_options(cx), move |window, cx| {
+        cx.new(|cx| main_window::MainView::new(state, &tools, window, cx))
+    });
     cx.spawn(async move |cx| {
         let window: AnyWindowHandle = match opening.await {
             Ok(window) => window.into(),
@@ -711,17 +696,6 @@ fn open_main_window(runtime: &Rc<ShellRuntime>, cx: &mut App) -> Task<Option<Any
             }
         };
         cx.update(|cx| {
-            if cfg!(debug_assertions) {
-                let _ = window.update(cx, |view, window, cx| {
-                    if let Ok(root) = view.downcast::<ShellRoot>() {
-                        match watch_runtime.watch(&root, window, cx) {
-                            // Lives as long as the process.
-                            Ok(watcher) => std::mem::forget(watcher),
-                            Err(error) => eprintln!("sol: hot reload disabled: {error:#}"),
-                        }
-                    }
-                });
-            }
             let _ = window.update(cx, |_, window, _| window.activate_window());
             cx.activate(true);
         });
@@ -740,15 +714,11 @@ impl Host {
     fn sync_tools(&self, cx: &mut App) {
         for panel in &self.panels {
             let views: Vec<_> = panel.root.read(cx).views.values().cloned().collect();
-            if !views.is_empty() {
-                let _ = panel.window.update(cx, |_, window, cx| {
-                    for view in &views {
-                        view.sync(window, cx);
-                    }
-                });
+            for view in views {
+                view.sync(cx);
             }
         }
-        for tool in &self.tools {
+        for tool in self.tools.iter() {
             if let Some(save) = &tool.save
                 && let Err(error) = save()
             {
@@ -776,7 +746,7 @@ impl Host {
             // Closed (or never opened): open a new one.
             None => {
                 *self.main.borrow_mut() = MainWindow::Opening;
-                let opening = open_main_window(&self.runtime, cx);
+                let opening = open_main_window(&self.state, &self.tools, cx);
                 let main = self.main.clone();
                 cx.spawn(async move |_| {
                     let window = opening.await;
@@ -1109,8 +1079,6 @@ fn spawn_hotkey_loop(host: Rc<Host>, place: Place, cx: &mut App) {
     .detach();
 }
 
-/// Runs queued commands on the main thread (tools and views queue them,
-/// since a host function must not re-enter the JS engine).
 /// Runs what was picked from the tray icon (PRD H4).
 fn spawn_tray_loop(host: Rc<Host>, tray: Arc<Tray>, cx: &mut App) {
     cx.spawn(async move |cx: &mut AsyncApp| {
@@ -1131,6 +1099,8 @@ fn spawn_tray_loop(host: Rc<Host>, tray: Arc<Tray>, cx: &mut App) {
     .detach();
 }
 
+/// Runs queued commands on the main thread (views queue them while they
+/// render or handle a click, when the host can't be updated).
 fn spawn_command_loop(host: Rc<Host>, cx: &mut App) {
     cx.spawn(async move |cx: &mut AsyncApp| {
         let signal = host.state.borrow().command_signal.clone();

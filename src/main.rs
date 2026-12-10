@@ -1,7 +1,7 @@
 //! Sol: edge-docked panels summoned over any app, showing Sol's tools, plus a
 //! main window with Settings and a page per tool. See `docs/prd.md`. The host
 //! (windows, hotkeys, focus) is in `host/`, the tools (scratchpad, pomodoro)
-//! in `tools/`; the main window is still a JS script app in `ui/main/`.
+//! in `tools/`; the main window (Settings, a page per tool) in `host/`.
 //!
 //! Command line:
 //! - `sol`: start, or, if Sol is already running, show its main window.
@@ -16,7 +16,7 @@ mod tools;
 mod revision;
 mod win;
 
-use gpui_shell::{ShellRuntime, gpui::App};
+use gpui_shell::gpui::App;
 
 use host::control_client;
 
@@ -55,19 +55,16 @@ fn main() {
 
     let tools = tools::all();
     let state = host::SolState::new(&tools);
-    host::export_modules(&state, &tools);
 
     gpui_kit::application().run(move |cx: &mut App| {
-        // The gpui-component catalog and the base layer (the main window's script imports `gpui-base`).
-        gpui_shell::components::init(cx);
+        // GPUI Base: its inputs (the scratchpad's editor) and the global theme.
+        gpui_kit::init(cx);
         let theme = gpui_kit::base::Theme::global_mut(cx);
         theme.appearance = gpui_kit::base::ThemeAppearance::Light;
         theme.tokens.colors = gpui_kit::base::ColorTokens::light();
         theme.tokens.colors.surface = gpui_shell::gpui::rgb(0xffffff).into();
         theme.tokens.colors.border = gpui_shell::gpui::rgb(0xe4e4e7).into();
-        let components = gpui_shell::components::components().expect("build component catalog");
-        let runtime = ShellRuntime::new_with_components(cx, components).expect("create gpui-shell runtime");
 
-        host::start(state, runtime, tools, startup_command, cx);
+        host::start(state, tools, startup_command, cx);
     });
 }

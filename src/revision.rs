@@ -1,6 +1,6 @@
 //! A counter that goes up whenever something a view shows changes, plus a
 //! wake-up for anyone waiting on it. `Arc` + atomics because the hotkey and
-//! control threads bump it, and JS `changed()` waits on the background executor.
+//! control threads bump it.
 
 use std::sync::atomic::{AtomicU64, Ordering};
 

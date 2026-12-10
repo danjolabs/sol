@@ -1,6 +1,5 @@
 //! The pomodoro: a timer that ends phases on time (and chimes) with every
-//! panel hidden, and its view. The main window's page reads the same timer
-//! through the `pomodoro` JS module.
+//! panel hidden, and its view, in a panel and as the main window's page.
 
 use std::{
     cell::RefCell,
@@ -10,7 +9,6 @@ use std::{
 };
 
 use gpui_shell::{
-    HostModule, HostObject, HostValue,
     gpui::{
         App, AppContext as _, Context, FocusHandle, FontWeight, InteractiveElement as _, IntoElement,
         ParentElement as _, Render, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
@@ -18,7 +16,7 @@ use gpui_shell::{
     },
 };
 
-use super::{Entry, Tool, ToolView};
+use super::{Entry, Page, Tool, ToolView};
 use crate::{host::Place, native, revision::Revision};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -35,14 +33,6 @@ impl Phase {
             Phase::Work => 0xe5484d,
             Phase::ShortBreak => 0x30a46c,
             Phase::LongBreak => 0x0090ff,
-        }
-    }
-
-    fn id(self) -> &'static str {
-        match self {
-            Phase::Work => "work",
-            Phase::ShortBreak => "short",
-            Phase::LongBreak => "long",
         }
     }
 
@@ -157,12 +147,13 @@ struct Timer {
 
 type Shared = Rc<RefCell<Timer>>;
 
-/// The pomodoro: its view, the `pomodoro` JS module (the main window's
-/// page), and the clock that ends phases on time.
+/// The pomodoro: its view (in a panel and as a page), and the clock that
+/// ends phases on time.
 pub fn tool() -> Tool {
     let timer: Shared =
         Rc::new(RefCell::new(Timer { pomodoro: Pomodoro::new(Config::default()), revision: Arc::default() }));
     let view_timer = timer.clone();
+    let page_timer = timer.clone();
     Tool {
         entry: Entry {
             id: "pomodoro",
@@ -173,76 +164,14 @@ pub fn tool() -> Tool {
             // Glanced at; the keyboard stays with the app underneath.
             needs_focus: false,
         },
-        modules: vec![module(&timer)],
         view: Box::new(move |_, cx| Rc::new(cx.new(|cx| PomodoroView::new(view_timer.clone(), false, cx)))),
+        page: Some(Page {
+            label: "Pomodoro",
+            make: Box::new(move |_, cx| cx.new(|cx| PomodoroView::new(page_timer.clone(), true, cx)).into()),
+        }),
         start: Some(Box::new(move |cx| spawn_clock(timer, cx))),
         save: None,
     }
-}
-
-impl Timer {
-    fn snapshot(&self) -> HostValue {
-        let p = &self.pomodoro;
-        let secs = p.remaining().as_secs_f64().ceil() as u64;
-        HostObject::new()
-            .field("phase", p.phase.id())
-            .field("label", p.phase.label())
-            .field("round", p.round as f64)
-            .field("remaining", secs as f64)
-            .field("clock", format!("{:02}:{:02}", secs / 60, secs % 60))
-            .field("running", p.is_running())
-            .field("revision", self.revision.get() as f64)
-            .into()
-    }
-}
-
-const DECLARATIONS: &str = r#"
-  export type Phase = "work" | "short" | "long";
-  export interface PomodoroState {
-    phase: Phase;
-    label: string;
-    round: number;
-    /** Whole seconds left in the phase. */
-    remaining: number;
-    /** `remaining` as mm:ss. */
-    clock: string;
-    running: boolean;
-    /** Bumped on every change; pass it to `changed`. */
-    revision: number;
-  }
-  export function state(): PomodoroState;
-  export function toggle(): PomodoroState;
-  export function skip(): PomodoroState;
-  export function reset(): PomodoroState;
-  /** Resolves with the new revision as soon as it differs from `seen`. */
-  export function changed(seen: number): Promise<number>;
-"#;
-
-/// The `pomodoro` JS module.
-fn module(shared: &Shared) -> HostModule {
-    let act = |f: fn(&mut Pomodoro)| {
-        let shared = shared.clone();
-        move |_: &gpui_shell::HostArguments| {
-            let mut timer = shared.borrow_mut();
-            f(&mut timer.pomodoro);
-            timer.revision.bump();
-            Ok(timer.snapshot())
-        }
-    };
-    let revision = shared.borrow().revision.clone();
-    let state = shared.clone();
-
-    HostModule::new("pomodoro")
-        .function("state", move |_| Ok(state.borrow().snapshot()))
-        .function("toggle", act(Pomodoro::toggle))
-        .function("skip", act(Pomodoro::advance))
-        .function("reset", act(Pomodoro::reset))
-        .async_function("changed", move |args| {
-            let seen = args.number(0)? as u64;
-            let revision = revision.clone();
-            Ok(async move { Ok((revision.changed(seen).await as f64).into()) })
-        })
-        .declarations(DECLARATIONS)
 }
 
 /// Ends phases on time even when no panel is shown (with a chime), and bumps

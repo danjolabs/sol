@@ -1,25 +1,21 @@
 //! Sol's tools, as the host sees them. Each hands the host a [`Tool`]: its
-//! entry in the tool list, its panel view, the JS modules the main window's
-//! pages use, and what to start and save. The host doesn't know what is
-//! inside. A tool is on or off in Settings; off takes its view out of its
-//! panel.
+//! entry in the tool list, its panel view, its page in the main window, and
+//! what to start and save. The host doesn't know what is inside. A tool is on
+//! or off in Settings; off takes its view out of its panel.
 //!
 //! - `scratchpad.rs`: the scratchpad (editor, and the text store).
 //! - `pomodoro.rs`: the pomodoro (timer and view).
 
 use std::rc::Rc;
 
-use gpui_shell::{
-    HostModule,
-    gpui::{AnyView, App, FocusHandle, Window},
-};
+use gpui_shell::gpui::{AnyView, App, FocusHandle, Window};
 
 use crate::host::Place;
 
 pub mod pomodoro;
 pub mod scratchpad;
 
-/// A built-in tool's entry in the tool list.
+/// A tool's entry in the tool list.
 pub struct Entry {
     pub id: &'static str,
     pub name: &'static str,
@@ -36,9 +32,9 @@ pub trait ToolView {
     fn view(&self) -> AnyView;
     /// What gets the keyboard when the panel does.
     fn focus_handle(&self, cx: &App) -> FocusHandle;
-    /// Exchanges edits with the tool's state. The host calls it before
-    /// saving, summoning, dismissing and unloading.
-    fn sync(&self, _window: &mut Window, _cx: &mut App) {}
+    /// Hands over edits not yet passed on to the tool's state. The host calls
+    /// it before saving, summoning, dismissing and unloading.
+    fn sync(&self, _cx: &mut App) {}
 }
 
 /// Runs once, as the application starts.
@@ -50,13 +46,24 @@ pub type Save = Box<dyn Fn() -> anyhow::Result<()>>;
 /// Makes a tool's view in a panel window.
 pub type ViewFactory = Box<dyn Fn(&mut Window, &mut App) -> Rc<dyn ToolView>>;
 
-/// What a tool's Rust side gives the host.
+/// Makes a tool's page in a main window.
+pub type PageFactory = Box<dyn Fn(&mut Window, &mut App) -> AnyView>;
+
+/// A tool's page in the main window.
+pub struct Page {
+    /// Its entry in the main window's page list.
+    pub label: &'static str,
+    /// Makes the page, each time the main window opens.
+    pub make: PageFactory,
+}
+
+/// What a tool gives the host.
 pub struct Tool {
     pub entry: Entry,
-    /// JS modules for the main window's script and for tools.
-    pub modules: Vec<HostModule>,
     /// Its panel view, made each time it is turned on or moved.
     pub view: ViewFactory,
+    /// Its page in the main window, if it has one.
+    pub page: Option<Page>,
     /// Runs once, as the application starts (clocks, watchers, loops). The
     /// host takes it.
     pub start: Option<Start>,
@@ -65,7 +72,7 @@ pub struct Tool {
     pub save: Option<Save>,
 }
 
-/// Every built-in tool, in list order.
+/// Every tool, in list order.
 pub fn all() -> Vec<Tool> {
     vec![scratchpad::tool(), pomodoro::tool()]
 }
