@@ -11,7 +11,8 @@ use std::{
 
 use gpui_shell::{HostModule, HostObject, HostValue, gpui::App};
 
-use crate::{native, revision::Revision};
+use super::{Entry, NativePlugin};
+use crate::{host::Place, native, revision::Revision};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Phase {
@@ -133,15 +134,33 @@ impl Pomodoro {
     }
 }
 
-pub struct Timer {
+struct Timer {
     pomodoro: Pomodoro,
     revision: Arc<Revision>,
 }
 
-pub type Shared = Rc<RefCell<Timer>>;
+type Shared = Rc<RefCell<Timer>>;
 
-pub fn new() -> Shared {
-    Rc::new(RefCell::new(Timer { pomodoro: Pomodoro::new(Config::default()), revision: Arc::default() }))
+/// The pomodoro's Rust side: the `pomodoro` JS module, and the clock that
+/// ends phases on time.
+pub fn plugin() -> NativePlugin {
+    let timer: Shared =
+        Rc::new(RefCell::new(Timer { pomodoro: Pomodoro::new(Config::default()), revision: Arc::default() }));
+    NativePlugin {
+        entry: Entry {
+            id: "pomodoro",
+            name: "Pomodoro",
+            place: Place::Top,
+            // `plugins/pomodoro/sol.json`.
+            places: None,
+            needs_focus: false,
+        },
+        modules: vec![module(&timer)],
+        // The view is the script in `plugins/pomodoro/`.
+        view: None,
+        start: Some(Box::new(move |cx| spawn_clock(timer, cx))),
+        save: None,
+    }
 }
 
 impl Timer {
@@ -183,7 +202,7 @@ const DECLARATIONS: &str = r#"
 "#;
 
 /// The `pomodoro` JS module.
-pub fn module(shared: &Shared) -> HostModule {
+fn module(shared: &Shared) -> HostModule {
     let act = |f: fn(&mut Pomodoro)| {
         let shared = shared.clone();
         move |_: &gpui_shell::HostArguments| {
@@ -211,7 +230,7 @@ pub fn module(shared: &Shared) -> HostModule {
 
 /// Ends phases on time even when no panel is shown (with a chime), and bumps
 /// the revision whenever the displayed second changes.
-pub fn spawn_clock(shared: Shared, cx: &mut App) {
+fn spawn_clock(shared: Shared, cx: &mut App) {
     cx.spawn(async move |cx| {
         let mut shown_secs = None;
         loop {

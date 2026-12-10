@@ -7,7 +7,6 @@
 //! closing it leaves Sol running, and `sol` / `sol://app/show` reopens it.
 //!
 //! - `panel.rs`: a panel window's root view (header, resize handles).
-//! - `scratchpad.rs`: the scratchpad text store and the Rust scratchpad plugin.
 //! - `module.rs`: the `sol` JS module for plugins.
 //! - `control.rs`, `control_client.rs`: `sol://` URLs and the control pipe.
 //! - this file: state, settings, the command queue, summon / dismiss.
@@ -16,7 +15,6 @@ mod control;
 pub mod control_client;
 mod module;
 mod panel;
-mod scratchpad;
 
 use std::{
     cell::RefCell,
@@ -39,14 +37,12 @@ use serde_json::{Value, json};
 
 use crate::{
     native::{self, NativeHandle},
-    pomodoro,
+    plugin::NativePlugin,
     revision::Revision,
     win::{self, Chord, Hotkey, Tray, TrayAction},
 };
 pub use control::unregister_scheme;
 use panel::PanelRoot;
-use scratchpad::Scratchpad;
-pub use scratchpad::{SharedStore, Store};
 
 /// Default sizes, logical px.
 pub const SIDE_WIDTH: f32 = 380.;
@@ -57,9 +53,6 @@ pub const MAX_WIDTH: f32 = 1600.;
 pub const MIN_HEIGHT: f32 = 120.;
 pub const MAX_HEIGHT: f32 = 1000.;
 pub const MAX_MARGIN: f32 = 400.;
-
-/// The Rust scratchpad's plugin id.
-pub const SCRATCHPAD: &str = "scratchpad";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Place {
@@ -152,6 +145,29 @@ fn declared_places(meta: &Value) -> Option<Vec<Place>> {
     let places: Vec<Place> =
         meta["places"].as_array()?.iter().filter_map(|p| p.as_str().and_then(Place::parse)).collect();
     (!places.is_empty()).then_some(places)
+}
+
+impl PluginInfo {
+    /// A built-in plugin's entry, on until settings turn it off.
+    fn built_in(plugin: &NativePlugin) -> Self {
+        let entry = &plugin.entry;
+        let places = entry
+            .places
+            .clone()
+            .or_else(|| declared_places(&declared(entry.id)))
+            .unwrap_or_else(|| Place::ALL.to_vec());
+        Self {
+            id: entry.id.into(),
+            name: entry.name.into(),
+            source: if plugin.view.is_some() { Source::Rust } else { Source::Js },
+            place: entry.place,
+            places,
+            needs_focus: entry.needs_focus,
+            enabled: true,
+            loaded: false,
+            error: None,
+        }
+    }
 }
 
 /// What a panel was summoned over: an app, or another panel.
@@ -335,34 +351,10 @@ fn main_ui_dir() -> PathBuf {
 }
 
 impl SolState {
-    pub fn new() -> Shared {
-        let pomodoro = declared("pomodoro");
+    /// The built-in plugins come first, in the order given.
+    pub fn new(plugins: &[NativePlugin]) -> Shared {
         let mut state = Self {
-            plugins: vec![
-                PluginInfo {
-                    id: SCRATCHPAD.into(),
-                    name: "Scratchpad".into(),
-                    source: Source::Rust,
-                    place: Place::Left,
-                    // A note wants the full height.
-                    places: vec![Place::Left, Place::Right],
-                    needs_focus: true,
-                    enabled: true,
-                    loaded: false,
-                    error: None,
-                },
-                PluginInfo {
-                    id: "pomodoro".into(),
-                    name: "Pomodoro".into(),
-                    source: Source::Js,
-                    place: Place::Top,
-                    places: declared_places(&pomodoro).unwrap_or_else(|| Place::ALL.to_vec()),
-                    needs_focus: false,
-                    enabled: true,
-                    loaded: false,
-                    error: None,
-                },
-            ],
+            plugins: plugins.iter().map(PluginInfo::built_in).collect(),
             panels: Place::ALL.map(Panel::new),
             page_request: (0, String::new()),
             log: VecDeque::new(),
@@ -518,8 +510,9 @@ pub struct PanelHost {
 /// Everything the main-thread loops need.
 pub struct Host {
     pub state: Shared,
-    store: SharedStore,
     runtime: Rc<ShellRuntime>,
+    /// The built-in plugins' Rust sides (their `start` already taken).
+    plugins: Vec<NativePlugin>,
     manager: RefCell<PluginManager>,
     pub panels: [PanelHost; 4],
     /// The main window, while it is open (shared with the task opening it).
@@ -571,30 +564,40 @@ fn panel_options(cx: &App) -> WindowOptions {
 /// The JS modules the main window's script imports (registered process-wide,
 /// before the runtime exists). Plugins get their own copies through the
 /// plugin manager.
-pub fn export_modules(state: &Shared, store: &SharedStore, timer: &pomodoro::Shared) {
+pub fn export_modules(state: &Shared, plugins: &[NativePlugin]) {
     gpui_shell::export_module(module::sol_module(state)).expect("register sol module");
-    gpui_shell::export_module(scratchpad::module(store)).expect("register scratchpad module");
-    gpui_shell::export_module(pomodoro::module(timer)).expect("register pomodoro module");
+    for module in plugins.iter().flat_map(|p| &p.modules) {
+        gpui_shell::export_module(module.clone()).expect("register plugin module");
+    }
 }
 
-/// Opens the main window and the (hidden) panel windows, loads the enabled
-/// plugins, registers the hotkeys, serves the control pipe and starts the
+/// Starts the built-in plugins' Rust sides, opens the main window and the
+/// (hidden) panel windows, loads the enabled plugins, registers the hotkeys, serves the control pipe and starts the
 /// loops. `startup_command` is a `sol://` URL Sol was launched with.
 ///
 /// Windows open on a later turn of the loop, so everything after them waits
 /// in a task.
 pub fn start(
     state: Shared,
-    store: SharedStore,
     runtime: Rc<ShellRuntime>,
-    timer: &pomodoro::Shared,
+    mut plugins: Vec<NativePlugin>,
     startup_command: Option<String>,
     cx: &mut App,
 ) {
-    let manager = PluginManager::new(vec![plugins_dir()])
-        .with_data_home(data_dir().join("plugin-data"))
-        .with_host_module(pomodoro::module(timer))
-        .and_then(|m| m.with_host_module(module::sol_module(&state)))
+    for plugin in &mut plugins {
+        if let Some(start) = plugin.start.take() {
+            start(cx);
+        }
+    }
+    let manager = plugins
+        .iter()
+        .flat_map(|p| &p.modules)
+        .cloned()
+        .chain([module::sol_module(&state)])
+        .try_fold(
+            PluginManager::new(vec![plugins_dir()]).with_data_home(data_dir().join("plugin-data")),
+            |manager, module| manager.with_host_module(module),
+        )
         .expect("plugin host modules");
 
     // First: Windows applies the launcher's show command (e.g. "start
@@ -610,7 +613,7 @@ pub fn start(
             panels.push(opening.await);
         }
         let panels: [PanelHost; 4] = panels.try_into().unwrap_or_else(|_| unreachable!("one panel per place"));
-        cx.update(|cx| finish_start(state, store, runtime, manager, main, panels, startup_command, cx));
+        cx.update(|cx| finish_start(state, runtime, plugins, manager, main, panels, startup_command, cx));
     })
     .detach();
 }
@@ -642,8 +645,8 @@ fn open_panel(state: &Shared, place: Place, cx: &mut App) -> Task<PanelHost> {
 #[allow(clippy::too_many_arguments)]
 fn finish_start(
     state: Shared,
-    store: SharedStore,
     runtime: Rc<ShellRuntime>,
+    plugins: Vec<NativePlugin>,
     manager: PluginManager,
     main: Option<AnyWindowHandle>,
     panels: [PanelHost; 4],
@@ -655,8 +658,8 @@ fn finish_start(
 
     let host = Rc::new(Host {
         state: state.clone(),
-        store,
         runtime,
+        plugins,
         manager: RefCell::new(manager),
         panels,
         main: Rc::new(RefCell::new(main.map_or(MainWindow::Closed, MainWindow::Open))),
@@ -777,20 +780,26 @@ impl Host {
         &self.panels[place.index()]
     }
 
-    fn scratchpad(&self, cx: &App) -> Option<(AnyWindowHandle, Entity<Scratchpad>)> {
-        let place = self.state.borrow().plugin(SCRATCHPAD)?.place;
-        let panel = self.panel(place);
-        panel.root.read(cx).scratchpad.clone().map(|pad| (panel.window, pad))
-    }
-
-    /// Exchanges edits between the sidebar's scratchpad and the store, and
-    /// writes the store to disk if it changed.
-    fn save_scratchpad(&self, cx: &mut App) {
-        if let Some((window, pad)) = self.scratchpad(cx) {
-            let _ = window.update(cx, |_, window, cx| pad.update(cx, |pad, cx| pad.sync(window, cx)));
+    /// Lets every Rust plugin view exchange edits with its plugin's state
+    /// (e.g. the sidebar's scratchpad and the store), then has each plugin
+    /// write what changed to disk.
+    fn sync_plugins(&self, cx: &mut App) {
+        for panel in &self.panels {
+            let views: Vec<_> = panel.root.read(cx).native.values().cloned().collect();
+            if !views.is_empty() {
+                let _ = panel.window.update(cx, |_, window, cx| {
+                    for view in &views {
+                        view.sync(window, cx);
+                    }
+                });
+            }
         }
-        if let Err(error) = self.store.borrow_mut().save() {
-            self.state.borrow_mut().log(format!("scratchpad not saved: {error}"));
+        for plugin in &self.plugins {
+            if let Some(save) = &plugin.save
+                && let Err(error) = save()
+            {
+                self.state.borrow_mut().log(format!("{} not saved: {error:#}", plugin.entry.id));
+            }
         }
     }
 
@@ -886,9 +895,15 @@ impl Host {
             .window
             .update(cx, |_, window, cx| match info.source {
                 Source::Rust => {
-                    let view = cx.new(|cx| Scratchpad::new(self.store.clone(), window, cx));
-                    root.update(cx, |root, _| root.scratchpad = Some(view.clone()));
-                    Ok(view.into())
+                    let make = self
+                        .plugins
+                        .iter()
+                        .find(|p| p.entry.id == id)
+                        .and_then(|p| p.view.as_ref())
+                        .ok_or_else(|| anyhow::anyhow!("no Rust view for {id}"))?;
+                    let view = make(window, cx);
+                    root.update(cx, |root, _| root.native.insert(id.to_string(), view.clone()));
+                    Ok(view.view())
                 }
                 Source::Js => {
                     let mut manager = self.manager.borrow_mut();
@@ -924,15 +939,13 @@ impl Host {
             return;
         }
         if info.source == Source::Rust {
-            self.save_scratchpad(cx);
+            self.sync_plugins(cx);
         } else {
             self.manager.borrow_mut().unload(id);
         }
         self.panel(info.place).root.update(cx, |root, cx| {
             root.views.remove(id);
-            if info.source == Source::Rust {
-                root.scratchpad = None;
-            }
+            root.native.remove(id);
             cx.notify();
         });
         let mut s = self.state.borrow_mut();
@@ -1054,7 +1067,7 @@ impl Host {
                 self.show_main(cx);
             }
             Command::Quit => {
-                self.save_scratchpad(cx);
+                self.sync_plugins(cx);
                 win::remove_tray();
                 cx.quit();
             }
@@ -1108,9 +1121,9 @@ impl Host {
             let others: Vec<Panel> = s.panels.iter().filter(|o| o.place != place && o.shown).cloned().collect();
             (hwnd, others, s.active_needs_focus(place))
         };
-        // The sidebar's scratchpad shows the latest text, even if the main
-        // window's page changed it a moment ago.
-        self.save_scratchpad(cx);
+        // Rust plugin views show the latest state, e.g. the sidebar's scratchpad
+        // shows text the main window's page changed a moment ago.
+        self.sync_plugins(cx);
         let previous = match win::foreground() {
             Some(fg) if fg == hwnd => None,
             Some(fg) => {
@@ -1134,8 +1147,8 @@ impl Host {
         self.redraw(place, cx);
     }
 
-    /// Gives a panel's active plugin the keyboard: the Rust scratchpad focuses
-    /// its editor; a JS plugin gets GPUI's next tab stop, since gpui-shell
+    /// Gives a panel's active plugin the keyboard: a Rust view focuses what
+    /// it names (the scratchpad's editor); a JS plugin gets GPUI's next tab stop, since gpui-shell
     /// gives scripts no way to focus a `Textarea` themselves.
     pub fn focus_active(&self, place: Place, cx: &mut App) {
         if !self.state.borrow().active_needs_focus(place) {
@@ -1185,7 +1198,7 @@ impl Host {
             s.revision.bump();
         }
         win::hide(hwnd);
-        self.save_scratchpad(cx);
+        self.sync_plugins(cx);
     }
 }
 
@@ -1242,13 +1255,14 @@ fn spawn_command_loop(host: Rc<Host>, cx: &mut App) {
     .detach();
 }
 
-/// Keeps the sidebar's scratchpad and the main window's page in step, and
-/// writes the text to disk when it changed (PRD goal 4: on disk within ~a second).
+/// Keeps Rust plugin views and their state in step (the sidebar's scratchpad
+/// and the main window's page), and has plugins write what changed to disk
+/// (PRD goal 4: on disk within ~a second).
 fn spawn_sync(host: Rc<Host>, cx: &mut App) {
     cx.spawn(async move |cx: &mut AsyncApp| {
         loop {
             cx.background_executor().timer(Duration::from_millis(400)).await;
-            cx.update(|cx| host.save_scratchpad(cx));
+            cx.update(|cx| host.sync_plugins(cx));
         }
     })
     .detach();

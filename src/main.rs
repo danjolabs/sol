@@ -1,8 +1,9 @@
 //! Sol: edge-docked panels summoned over any app, hosting plugins, plus a main
 //! window with Settings and a page per plugin. See `docs/prd.md`. The host is
-//! Rust (windows, hotkeys, focus, timers); plugins are Rust (the scratchpad)
-//! or JS loaded by gpui-shell (the pomodoro); the main window is a JS script
-//! app in `ui/main/`.
+//! Rust (windows, hotkeys, focus); plugins are Rust (the scratchpad) or JS
+//! loaded by gpui-shell (the pomodoro), with a Rust side in `plugin/` where
+//! they need one (the pomodoro's timer); the main window is a JS script app
+//! in `ui/main/`.
 //!
 //! Command line:
 //! - `sol`: start, or, if Sol is already running, show its main window.
@@ -13,7 +14,7 @@
 
 mod host;
 mod native;
-mod pomodoro;
+mod plugin;
 mod revision;
 mod win;
 
@@ -54,10 +55,9 @@ fn main() {
         return;
     }
 
-    let state = host::SolState::new();
-    let store = host::Store::open(host::data_dir().join("scratchpad.md"));
-    let timer = pomodoro::new();
-    host::export_modules(&state, &store, &timer);
+    let plugins = plugin::native();
+    let state = host::SolState::new(&plugins);
+    host::export_modules(&state, &plugins);
 
     gpui_kit::application().run(move |cx: &mut App| {
         // The gpui-component catalog and the base layer (plugins import `gpui-base`).
@@ -70,7 +70,6 @@ fn main() {
         let components = gpui_shell::components::components().expect("build component catalog");
         let runtime = ShellRuntime::new_with_components(cx, components).expect("create gpui-shell runtime");
 
-        host::start(state.clone(), store.clone(), runtime, &timer, startup_command.clone(), cx);
-        pomodoro::spawn_clock(timer.clone(), cx);
+        host::start(state, runtime, plugins, startup_command, cx);
     });
 }

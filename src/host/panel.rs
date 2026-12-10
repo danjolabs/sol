@@ -1,16 +1,16 @@
 //! A panel window's Rust root: a header with the plugin switcher above the
 //! active plugin's view, with resize handles on the edges facing the desktop.
 
-use std::collections::HashMap;
+use std::{collections::HashMap, rc::Rc};
 
 use gpui_shell::gpui::{
-    AnyElement, AnyView, AppContext as _, Context, CursorStyle, DragMoveEvent, EmptyView, Entity, FocusHandle,
+    AnyElement, AnyView, AppContext as _, Context, CursorStyle, DragMoveEvent, EmptyView, FocusHandle,
     FontWeight, InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton, ParentElement as _, Render,
     SharedString, StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _, px, rgb,
 };
 
-use super::{Command, MAX_HEIGHT, MAX_WIDTH, MIN_HEIGHT, MIN_WIDTH, Place, Shared, scratchpad::Scratchpad};
-use crate::win;
+use super::{Command, MAX_HEIGHT, MAX_WIDTH, MIN_HEIGHT, MIN_WIDTH, Place, Shared};
+use crate::{plugin::PluginView, win};
 
 /// Grab area of a resize handle, logical px.
 const HANDLE: f32 = 6.;
@@ -61,14 +61,15 @@ pub struct PanelRoot {
     place: Place,
     /// Loaded plugins' views, by id.
     pub views: HashMap<String, AnyView>,
-    pub scratchpad: Option<Entity<Scratchpad>>,
+    /// Loaded Rust plugins' views, by id (also in `views`).
+    pub native: HashMap<String, Rc<dyn PluginView>>,
     focus: FocusHandle,
     drag: Option<Drag>,
 }
 
 impl PanelRoot {
     pub fn new(state: Shared, place: Place, cx: &mut Context<Self>) -> Self {
-        Self { state, place, views: HashMap::new(), scratchpad: None, focus: cx.focus_handle(), drag: None }
+        Self { state, place, views: HashMap::new(), native: HashMap::new(), focus: cx.focus_handle(), drag: None }
     }
 
     fn push(&self, command: Command) {
@@ -144,10 +145,8 @@ impl PanelRoot {
     /// Moves the keyboard into the active plugin.
     pub fn focus_active(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let active = self.state.borrow().panel(self.place).active.clone();
-        if active == super::SCRATCHPAD
-            && let Some(pad) = &self.scratchpad
-        {
-            pad.read(cx).focus_handle(cx).focus(window, cx);
+        if let Some(view) = self.native.get(&active) {
+            view.focus_handle(cx).focus(window, cx);
             return;
         }
         // A JS plugin: its first tab stop. The tab stops are the last frame's,

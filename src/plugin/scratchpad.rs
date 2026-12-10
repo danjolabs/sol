@@ -13,36 +13,64 @@ use gpui_kit::base::input::{Textarea, TextareaState};
 use gpui_shell::{
     HostModule, HostValue,
     gpui::{
-        App, AppContext as _, Context, Entity, FocusHandle, Focusable as _, IntoElement, ParentElement as _, Render,
-        SharedString, Styled as _, Window, div,
+        AnyView, App, AppContext as _, Context, Entity, FocusHandle, Focusable as _, IntoElement,
+        ParentElement as _, Render, SharedString, Styled as _, Window, div,
     },
 };
 
-use crate::revision::Revision;
+use super::{Entry, NativePlugin, PluginView};
+use crate::{
+    host::{Place, data_dir},
+    revision::Revision,
+};
+
+/// The scratchpad: the sidebar's editor, the main window's `scratchpad`
+/// module, and the text on disk.
+pub fn plugin() -> NativePlugin {
+    let store = Store::open(data_dir().join("scratchpad.md"));
+    let view_store = store.clone();
+    let save_store = store.clone();
+    NativePlugin {
+        entry: Entry {
+            id: "scratchpad",
+            name: "Scratchpad",
+            place: Place::Left,
+            // A note wants the full height.
+            places: Some(vec![Place::Left, Place::Right]),
+            needs_focus: true,
+        },
+        modules: vec![module(&store)],
+        view: Some(Box::new(move |window, cx| {
+            Rc::new(cx.new(|cx| Scratchpad::new(view_store.clone(), window, cx)))
+        })),
+        start: None,
+        save: Some(Box::new(move || Ok(save_store.borrow_mut().save()?))),
+    }
+}
 
 /// The scratchpad text, shared by every editor showing it.
-pub struct Store {
+struct Store {
     text: SharedString,
     path: PathBuf,
     /// Changed since the last write.
     dirty: bool,
     /// Bumped on every change, so editors can pick up each other's edits.
-    pub revision: Arc<Revision>,
+    revision: Arc<Revision>,
 }
 
-pub type SharedStore = Rc<RefCell<Store>>;
+type SharedStore = Rc<RefCell<Store>>;
 
 impl Store {
-    pub fn open(path: PathBuf) -> SharedStore {
+    fn open(path: PathBuf) -> SharedStore {
         let text = std::fs::read_to_string(&path).unwrap_or_default().into();
         Rc::new(RefCell::new(Store { text, path, dirty: false, revision: Arc::default() }))
     }
 
-    pub fn text(&self) -> SharedString {
+    fn text(&self) -> SharedString {
         self.text.clone()
     }
 
-    pub fn set(&mut self, text: SharedString) {
+    fn set(&mut self, text: SharedString) {
         if text != self.text {
             self.text = text;
             self.dirty = true;
@@ -52,7 +80,7 @@ impl Store {
 
     /// Writes the text if it changed: to a temporary file first, then renamed
     /// over the old one, so a crash never leaves half a note.
-    pub fn save(&mut self) -> io::Result<()> {
+    fn save(&mut self) -> io::Result<()> {
         if !self.dirty {
             return Ok(());
         }
@@ -78,7 +106,7 @@ const DECLARATIONS: &str = r#"
 "#;
 
 /// The `scratchpad` JS module (the main window's Scratchpad page).
-pub fn module(store: &SharedStore) -> HostModule {
+fn module(store: &SharedStore) -> HostModule {
     let read = store.clone();
     let write = store.clone();
     let rev = store.clone();
@@ -99,8 +127,8 @@ pub fn module(store: &SharedStore) -> HostModule {
         .declarations(DECLARATIONS)
 }
 
-/// The sidebar's scratchpad plugin.
-pub struct Scratchpad {
+/// The sidebar's scratchpad editor.
+struct Scratchpad {
     editor: Entity<TextareaState>,
     store: SharedStore,
     /// The text last exchanged with the store.
@@ -108,20 +136,16 @@ pub struct Scratchpad {
 }
 
 impl Scratchpad {
-    pub fn new(store: SharedStore, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    fn new(store: SharedStore, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let synced = store.borrow().text();
         let text = synced.clone();
         let editor = cx.new(|cx| TextareaState::new(window, cx).default_value(text));
         Self { editor, store, synced }
     }
 
-    pub fn focus_handle(&self, cx: &App) -> FocusHandle {
-        self.editor.read(cx).focus_handle(cx)
-    }
-
     /// Pushes this editor's edits to the store, then takes the store's text if
     /// another editor changed it.
-    pub fn sync(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn sync(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let mine = self.editor.read(cx).value();
         if mine != self.synced {
             self.store.borrow_mut().set(mine.clone());
@@ -140,5 +164,19 @@ impl Scratchpad {
 impl Render for Scratchpad {
     fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
         div().size_full().p_2().text_sm().child(Textarea::new(&self.editor))
+    }
+}
+
+impl PluginView for Entity<Scratchpad> {
+    fn view(&self) -> AnyView {
+        self.clone().into()
+    }
+
+    fn focus_handle(&self, cx: &App) -> FocusHandle {
+        self.read(cx).editor.read(cx).focus_handle(cx)
+    }
+
+    fn sync(&self, window: &mut Window, cx: &mut App) {
+        self.update(cx, |pad, cx| pad.sync(window, cx));
     }
 }
