@@ -829,7 +829,12 @@ impl Host {
             }
             s.revision.bump();
         }
-        for panel in &self.panels {
+        for (place, panel) in Place::ALL.into_iter().zip(&self.panels) {
+            let active = self.state.borrow().panel(place).active.clone();
+            let views: Vec<_> = panel.root.read(cx).views.iter().map(|(id, v)| (*id == active, v.clone())).collect();
+            for (shown, view) in views {
+                view.set_shown(shown, cx);
+            }
             panel.root.update(cx, |_, cx| cx.notify());
         }
     }

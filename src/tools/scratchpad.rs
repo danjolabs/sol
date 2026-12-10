@@ -11,7 +11,7 @@ use std::{cell::RefCell, io, path::PathBuf, rc::Rc, sync::Arc, time::Duration};
 
 use gpui_kit::base::input::{InputEvent, Textarea, TextareaState};
 use gpui_kit::{
-    AnyView, App, AppContext as _, Context, Entity, FocusHandle, Focusable as _, IntoElement, ParentElement as _,
+    AnyView, App, AppContext as _, Context, Entity, Focusable as _, IntoElement, ParentElement as _,
     Render, SharedString, Styled as _, Subscription, Window, div, px, rgb,
 };
 
@@ -204,8 +204,8 @@ impl ToolView for Entity<Scratchpad> {
         self.clone().into()
     }
 
-    fn focus_handle(&self, cx: &App) -> FocusHandle {
-        self.read(cx).editor.read(cx).focus_handle(cx)
+    fn focus(&self, window: &mut Window, cx: &mut App) {
+        self.read(cx).editor.read(cx).focus_handle(cx).focus(window, cx);
     }
 
     fn sync(&self, cx: &mut App) {

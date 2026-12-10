@@ -292,7 +292,7 @@ impl ToolView for gpui_kit::Entity<PomodoroView> {
         self.clone().into()
     }
 
-    fn focus_handle(&self, cx: &App) -> FocusHandle {
-        self.read(cx).focus.clone()
+    fn focus(&self, window: &mut Window, cx: &mut App) {
+        self.read(cx).focus.clone().focus(window, cx);
     }
 }

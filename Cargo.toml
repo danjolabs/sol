@@ -9,6 +9,9 @@ default-run = "sol"
 # GPUI (the Fast engine), GPUI Base (inputs, theme) and the platform. Defaults
 # to the `gpui-pre` engine, so turn defaults off to stay on GPUI Fast only.
 gpui-kit = { version = "=0.13.0", default-features = false, features = ["gpui-fast"] }
+# The browser tool's page: WebView2 on Windows. Its `gpui-fast` must match gpui-kit's.
+gpui-webview = { version = "=0.13.0", default-features = false, features = ["gpui-fast"] }
+wry = "0.57"
 anyhow = "1"
 raw-window-handle = "0.6"
 event-listener = "5"

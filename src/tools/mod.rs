@@ -5,13 +5,15 @@
 //!
 //! - `scratchpad.rs`: the scratchpad (editor, and the text store).
 //! - `pomodoro.rs`: the pomodoro (timer and view).
+//! - `browser.rs`: the overlay browser (a web page in a panel).
 
 use std::rc::Rc;
 
-use gpui_kit::{AnyView, App, FocusHandle, Window};
+use gpui_kit::{AnyView, App, Window};
 
 use crate::host::Place;
 
+pub mod browser;
 pub mod pomodoro;
 pub mod scratchpad;
 
@@ -30,11 +32,14 @@ pub struct Entry {
 /// A tool's view in a panel.
 pub trait ToolView {
     fn view(&self) -> AnyView;
-    /// What gets the keyboard when the panel does.
-    fn focus_handle(&self, cx: &App) -> FocusHandle;
+    /// Gives it the keyboard (the panel took it).
+    fn focus(&self, window: &mut Window, cx: &mut App);
     /// Hands over edits not yet passed on to the tool's state. The host calls
     /// it before saving, summoning, dismissing and unloading.
     fn sync(&self, _cx: &mut App) {}
+    /// Whether it is its panel's active tool. Only the active one is drawn;
+    /// a view with a native child window (the browser) hides it here.
+    fn set_shown(&self, _shown: bool, _cx: &mut App) {}
 }
 
 /// Runs once, as the application starts.
@@ -74,5 +79,5 @@ pub struct Tool {
 
 /// Every tool, in list order.
 pub fn all() -> Vec<Tool> {
-    vec![scratchpad::tool(), pomodoro::tool()]
+    vec![scratchpad::tool(), pomodoro::tool(), browser::tool()]
 }

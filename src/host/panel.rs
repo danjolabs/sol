@@ -144,7 +144,7 @@ impl PanelRoot {
     pub fn focus_active(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let active = self.state.borrow().panel(self.place).active.clone();
         match self.views.get(&active) {
-            Some(view) => view.focus_handle(cx).focus(window, cx),
+            Some(view) => view.focus(window, cx),
             None => window.focus(&self.focus, cx),
         }
     }
