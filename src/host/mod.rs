@@ -1,13 +1,13 @@
-//! The Sol host: three panel windows, their hotkeys, plugin loading, and
+//! The Sol host: four panel windows, their hotkeys, the tools in them, and
 //! summon / dismiss with focus returned to the app underneath.
 //!
 //! Places (PRD H3): full-height **left and right sidebars** and two **center
 //! bars**, top and bottom, each summoned and dismissed by its own hotkey. Plus a normal
-//! **main window** (`ui/main/`, JS) with Settings and a page per plugin;
+//! **main window** (`ui/main/`, JS) with Settings and a page per tool;
 //! closing it leaves Sol running, and `sol` / `sol://app/show` reopens it.
 //!
 //! - `panel.rs`: a panel window's root view (header, resize handles).
-//! - `module.rs`: the `sol` JS module for plugins.
+//! - `module.rs`: the `sol` JS module for the main window.
 //! - `control.rs`, `control_client.rs`: `sol://` URLs and the control pipe.
 //! - this file: state, settings, the command queue, summon / dismiss.
 
@@ -28,16 +28,15 @@ use std::{
 use gpui_shell::{
     ShellRoot, ShellRuntime,
     gpui::{
-        AnyView, AnyWindowHandle, App, AppContext as _, AsyncApp, Bounds, Entity, TitlebarOptions,
+        AnyWindowHandle, App, AppContext as _, AsyncApp, Bounds, Entity, TitlebarOptions,
         Task, WindowBackgroundAppearance, WindowBounds, WindowKind, WindowOptions, point, px, size,
     },
-    plugin::PluginManager,
 };
 use serde_json::{Value, json};
 
 use crate::{
     native::{self, NativeHandle},
-    plugin::NativePlugin,
+    tools::Tool,
     revision::Revision,
     win::{self, Chord, Hotkey, Tray, TrayAction},
 };
@@ -109,63 +108,33 @@ impl Place {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Source {
-    Rust,
-    Js,
-}
-
 #[derive(Clone, Debug)]
-pub struct PluginInfo {
+pub struct ToolInfo {
     pub id: String,
     pub name: String,
-    pub source: Source,
     /// The panel it shows in.
     pub place: Place,
-    /// Where it may be placed: `sol.json` next to a JS plugin's manifest, or
-    /// built in for Rust plugins. Everywhere when undeclared.
+    /// Where it may be placed.
     pub places: Vec<Place>,
-    /// Whether the panel takes keyboard focus when this plugin is active.
+    /// Whether the panel takes keyboard focus when this tool is active.
     pub needs_focus: bool,
     pub enabled: bool,
+    /// Its view is in its panel.
     pub loaded: bool,
-    pub error: Option<String>,
 }
 
-/// `sol.json` next to a JS plugin's `gpui-shell.json` (whose schema rejects
-/// unknown fields, so Sol's own metadata can't go in it).
-fn declared(id: &str) -> Value {
-    std::fs::read_to_string(plugins_dir().join(id).join("sol.json"))
-        .ok()
-        .and_then(|text| serde_json::from_str(&text).ok())
-        .unwrap_or(Value::Null)
-}
-
-fn declared_places(meta: &Value) -> Option<Vec<Place>> {
-    let places: Vec<Place> =
-        meta["places"].as_array()?.iter().filter_map(|p| p.as_str().and_then(Place::parse)).collect();
-    (!places.is_empty()).then_some(places)
-}
-
-impl PluginInfo {
-    /// A built-in plugin's entry, on until settings turn it off.
-    fn built_in(plugin: &NativePlugin) -> Self {
-        let entry = &plugin.entry;
-        let places = entry
-            .places
-            .clone()
-            .or_else(|| declared_places(&declared(entry.id)))
-            .unwrap_or_else(|| Place::ALL.to_vec());
+impl ToolInfo {
+    /// A built-in tool's entry, on until settings turn it off.
+    fn built_in(tool: &Tool) -> Self {
+        let entry = &tool.entry;
         Self {
             id: entry.id.into(),
             name: entry.name.into(),
-            source: if plugin.view.is_some() { Source::Rust } else { Source::Js },
             place: entry.place,
-            places,
+            places: entry.places.to_vec(),
             needs_focus: entry.needs_focus,
             enabled: true,
             loaded: false,
-            error: None,
         }
     }
 }
@@ -174,7 +143,7 @@ impl PluginInfo {
 #[derive(Clone, Debug)]
 pub struct Previous {
     pub hwnd: NativeHandle,
-    /// Whether the panel took the foreground from it (false for no-focus plugins).
+    /// Whether the panel took the foreground from it (false for no-focus tools).
     pub took_focus: bool,
     /// When `hwnd` is another panel: what that one was summoned over, used if
     /// that panel is hidden by the time this one is dismissed.
@@ -283,11 +252,11 @@ pub enum Command {
     Toggle(Place),
     Summon(Place),
     Dismiss(Place),
-    SetPlugin(String, bool),
-    /// Moves a plugin to another panel (unload, then load in that window).
-    SetPluginPlace(String, Place),
+    SetTool(String, bool),
+    /// Moves a tool to another panel (unload, then load in that window).
+    SetToolPlace(String, Place),
     Activate(String),
-    NextPlugin(Place, isize),
+    NextTool(Place, isize),
     SetPanel(Place, bool),
     /// Logical px (`height` is ignored for sidebars). Sent when a resize drag ends.
     SetSize {
@@ -302,13 +271,13 @@ pub enum Command {
         margin_y: f32,
     },
     /// Opens the main window, or brings it to the front; on a page if given
-    /// (`"settings"`, a plugin id, …).
+    /// (`"settings"`, a tool id, …).
     ShowMain(Option<String>),
     Quit,
 }
 
 pub struct SolState {
-    pub plugins: Vec<PluginInfo>,
+    pub tools: Vec<ToolInfo>,
     pub panels: [Panel; 4],
     /// The main window should switch to this page: (request id, page). The id
     /// goes up on every request so the script can tell a new one from an old one.
@@ -323,7 +292,7 @@ pub struct SolState {
 
 pub type Shared = Rc<RefCell<SolState>>;
 
-/// `%APPDATA%\sol` (settings, the scratchpad, plugin data).
+/// `%APPDATA%\sol` (settings, the scratchpad, tool data).
 pub fn data_dir() -> PathBuf {
     std::env::var_os("APPDATA").map(PathBuf::from).unwrap_or_else(|| PathBuf::from(".")).join("sol")
 }
@@ -341,20 +310,16 @@ fn resource_dir(name: &str) -> PathBuf {
         .unwrap_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(name))
 }
 
-fn plugins_dir() -> PathBuf {
-    resource_dir("plugins")
-}
-
 /// The main window's script app.
 fn main_ui_dir() -> PathBuf {
     resource_dir("ui").join("main")
 }
 
 impl SolState {
-    /// The built-in plugins come first, in the order given.
-    pub fn new(plugins: &[NativePlugin]) -> Shared {
+    /// The built-in tools come first, in the order given.
+    pub fn new(tools: &[Tool]) -> Shared {
         let mut state = Self {
-            plugins: plugins.iter().map(PluginInfo::built_in).collect(),
+            tools: tools.iter().map(ToolInfo::built_in).collect(),
             panels: Place::ALL.map(Panel::new),
             page_request: (0, String::new()),
             log: VecDeque::new(),
@@ -366,7 +331,7 @@ impl SolState {
         Rc::new(RefCell::new(state))
     }
 
-    /// Panels, hotkeys and plugin places from `%APPDATA%\sol\settings.json` (PRD H9).
+    /// Panels, hotkeys and tool places from `%APPDATA%\sol\settings.json` (PRD H9).
     fn load_settings(&mut self) {
         let Some(saved) =
             std::fs::read_to_string(settings_path()).ok().and_then(|s| serde_json::from_str::<Value>(&s).ok())
@@ -389,14 +354,20 @@ impl SolState {
                 panel.active = active.into();
             }
         }
-        for p in &mut self.plugins {
-            if let Some(place) = saved["plugin_places"][&p.id].as_str().and_then(Place::parse) {
+        // Settings saved before tools were renamed from plugins use the old keys.
+        let either = |key: &str, old: &str, id: &str| {
+            let v = &saved[key][id];
+            if v.is_null() { saved[old][id].clone() } else { v.clone() }
+        };
+        for p in &mut self.tools {
+            if let Some(place) = either("tool_places", "plugin_places", &p.id).as_str().and_then(Place::parse) {
                 p.place = place;
             }
-            if let Some(on) = saved["plugins_enabled"][&p.id].as_bool() {
+            if let Some(on) = either("tools_enabled", "plugins_enabled", &p.id).as_bool() {
                 p.enabled = on;
             }
         }
+        self.fix_places();
     }
 
     fn save_settings(&self) {
@@ -419,10 +390,10 @@ impl SolState {
             })
             .collect();
         let places: serde_json::Map<String, Value> =
-            self.plugins.iter().map(|p| (p.id.clone(), json!(p.place.as_str()))).collect();
+            self.tools.iter().map(|p| (p.id.clone(), json!(p.place.as_str()))).collect();
         let enabled: serde_json::Map<String, Value> =
-            self.plugins.iter().map(|p| (p.id.clone(), json!(p.enabled))).collect();
-        let value = json!({ "panels": panels, "plugin_places": places, "plugins_enabled": enabled });
+            self.tools.iter().map(|p| (p.id.clone(), json!(p.enabled))).collect();
+        let value = json!({ "panels": panels, "tool_places": places, "tools_enabled": enabled });
         let path = settings_path();
         let _ = std::fs::create_dir_all(data_dir());
         if let Err(error) = std::fs::write(&path, serde_json::to_string_pretty(&value).unwrap()) {
@@ -430,9 +401,9 @@ impl SolState {
         }
     }
 
-    /// A plugin whose saved place it no longer allows goes to its first allowed one.
+    /// A tool whose saved place it no longer allows goes to its first allowed one.
     fn fix_places(&mut self) {
-        for p in &mut self.plugins {
+        for p in &mut self.tools {
             if !p.places.contains(&p.place) {
                 p.place = p.places[0];
             }
@@ -462,21 +433,21 @@ impl SolState {
         self.revision.bump();
     }
 
-    pub fn plugin(&self, id: &str) -> Option<&PluginInfo> {
-        self.plugins.iter().find(|p| p.id == id)
+    pub fn tool(&self, id: &str) -> Option<&ToolInfo> {
+        self.tools.iter().find(|p| p.id == id)
     }
 
-    fn plugin_mut(&mut self, id: &str) -> Option<&mut PluginInfo> {
-        self.plugins.iter_mut().find(|p| p.id == id)
+    fn tool_mut(&mut self, id: &str) -> Option<&mut ToolInfo> {
+        self.tools.iter_mut().find(|p| p.id == id)
     }
 
-    /// Enabled and loaded plugins in a place, in list order.
-    pub fn usable(&self, place: Place) -> impl Iterator<Item = &PluginInfo> {
-        self.plugins.iter().filter(move |p| p.place == place && p.enabled && p.loaded)
+    /// Enabled and loaded tools in a place, in list order.
+    pub fn usable(&self, place: Place) -> impl Iterator<Item = &ToolInfo> {
+        self.tools.iter().filter(move |p| p.place == place && p.enabled && p.loaded)
     }
 
     pub fn active_needs_focus(&self, place: Place) -> bool {
-        self.plugin(&self.panel(place).active).is_none_or(|p| p.needs_focus)
+        self.tool(&self.panel(place).active).is_none_or(|p| p.needs_focus)
     }
 
     /// What the control pipe and `sol.state()` return.
@@ -485,16 +456,14 @@ impl SolState {
             "revision": self.revision.get() as f64,
             "panels": self.panels.iter().map(Panel::snapshot).collect::<Vec<_>>(),
             "page_request": { "id": self.page_request.0 as f64, "page": self.page_request.1 },
-            "plugins": self.plugins.iter().map(|p| json!({
+            "tools": self.tools.iter().map(|p| json!({
                 "id": p.id,
                 "name": p.name,
-                "source": if p.source == Source::Rust { "rust" } else { "js" },
                 "place": p.place.as_str(),
                 "places": p.places.iter().map(|p| p.as_str()).collect::<Vec<_>>(),
                 "needs_focus": p.needs_focus,
                 "enabled": p.enabled,
                 "loaded": p.loaded,
-                "error": p.error,
             })).collect::<Vec<_>>(),
         })
     }
@@ -511,9 +480,8 @@ pub struct PanelHost {
 pub struct Host {
     pub state: Shared,
     runtime: Rc<ShellRuntime>,
-    /// The built-in plugins' Rust sides (their `start` already taken).
-    plugins: Vec<NativePlugin>,
-    manager: RefCell<PluginManager>,
+    /// The built-in tools' Rust sides (their `start` already taken).
+    tools: Vec<Tool>,
     pub panels: [PanelHost; 4],
     /// The main window, while it is open (shared with the task opening it).
     main: Rc<RefCell<MainWindow>>,
@@ -562,17 +530,16 @@ fn panel_options(cx: &App) -> WindowOptions {
 }
 
 /// The JS modules the main window's script imports (registered process-wide,
-/// before the runtime exists). Plugins get their own copies through the
-/// plugin manager.
-pub fn export_modules(state: &Shared, plugins: &[NativePlugin]) {
+/// before the runtime exists).
+pub fn export_modules(state: &Shared, tools: &[Tool]) {
     gpui_shell::export_module(module::sol_module(state)).expect("register sol module");
-    for module in plugins.iter().flat_map(|p| &p.modules) {
-        gpui_shell::export_module(module.clone()).expect("register plugin module");
+    for module in tools.iter().flat_map(|p| &p.modules) {
+        gpui_shell::export_module(module.clone()).expect("register tool module");
     }
 }
 
-/// Starts the built-in plugins' Rust sides, opens the main window and the
-/// (hidden) panel windows, loads the enabled plugins, registers the hotkeys, serves the control pipe and starts the
+/// Starts the built-in tools' Rust sides, opens the main window and the
+/// (hidden) panel windows, loads the enabled tools, registers the hotkeys, serves the control pipe and starts the
 /// loops. `startup_command` is a `sol://` URL Sol was launched with.
 ///
 /// Windows open on a later turn of the loop, so everything after them waits
@@ -580,26 +547,15 @@ pub fn export_modules(state: &Shared, plugins: &[NativePlugin]) {
 pub fn start(
     state: Shared,
     runtime: Rc<ShellRuntime>,
-    mut plugins: Vec<NativePlugin>,
+    mut tools: Vec<Tool>,
     startup_command: Option<String>,
     cx: &mut App,
 ) {
-    for plugin in &mut plugins {
-        if let Some(start) = plugin.start.take() {
+    for tool in &mut tools {
+        if let Some(start) = tool.start.take() {
             start(cx);
         }
     }
-    let manager = plugins
-        .iter()
-        .flat_map(|p| &p.modules)
-        .cloned()
-        .chain([module::sol_module(&state)])
-        .try_fold(
-            PluginManager::new(vec![plugins_dir()]).with_data_home(data_dir().join("plugin-data")),
-            |manager, module| manager.with_host_module(module),
-        )
-        .expect("plugin host modules");
-
     // First: Windows applies the launcher's show command (e.g. "start
     // minimized") to a process's first window, and that must not be a panel.
     // (Windows open in the order they are asked for.)
@@ -613,7 +569,7 @@ pub fn start(
             panels.push(opening.await);
         }
         let panels: [PanelHost; 4] = panels.try_into().unwrap_or_else(|_| unreachable!("one panel per place"));
-        cx.update(|cx| finish_start(state, runtime, plugins, manager, main, panels, startup_command, cx));
+        cx.update(|cx| finish_start(state, runtime, tools, main, panels, startup_command, cx));
     })
     .detach();
 }
@@ -646,8 +602,7 @@ fn open_panel(state: &Shared, place: Place, cx: &mut App) -> Task<PanelHost> {
 fn finish_start(
     state: Shared,
     runtime: Rc<ShellRuntime>,
-    plugins: Vec<NativePlugin>,
-    manager: PluginManager,
+    tools: Vec<Tool>,
     main: Option<AnyWindowHandle>,
     panels: [PanelHost; 4],
     startup_command: Option<String>,
@@ -659,12 +614,11 @@ fn finish_start(
     let host = Rc::new(Host {
         state: state.clone(),
         runtime,
-        plugins,
-        manager: RefCell::new(manager),
+        tools,
         panels,
         main: Rc::new(RefCell::new(main.map_or(MainWindow::Closed, MainWindow::Open))),
     });
-    host.discover_and_load(cx);
+    host.load_enabled(cx);
 
     for place in Place::ALL {
         spawn_hotkey_loop(host.clone(), place, cx);
@@ -780,12 +734,12 @@ impl Host {
         &self.panels[place.index()]
     }
 
-    /// Lets every Rust plugin view exchange edits with its plugin's state
-    /// (e.g. the sidebar's scratchpad and the store), then has each plugin
+    /// Lets every Rust tool view exchange edits with its tool's state
+    /// (e.g. the sidebar's scratchpad and the store), then has each tool
     /// write what changed to disk.
-    fn sync_plugins(&self, cx: &mut App) {
+    fn sync_tools(&self, cx: &mut App) {
         for panel in &self.panels {
-            let views: Vec<_> = panel.root.read(cx).native.values().cloned().collect();
+            let views: Vec<_> = panel.root.read(cx).views.values().cloned().collect();
             if !views.is_empty() {
                 let _ = panel.window.update(cx, |_, window, cx| {
                     for view in &views {
@@ -794,11 +748,11 @@ impl Host {
                 });
             }
         }
-        for plugin in &self.plugins {
-            if let Some(save) = &plugin.save
+        for tool in &self.tools {
+            if let Some(save) = &tool.save
                 && let Err(error) = save()
             {
-                self.state.borrow_mut().log(format!("{} not saved: {error:#}", plugin.entry.id));
+                self.state.borrow_mut().log(format!("{} not saved: {error:#}", tool.entry.id));
             }
         }
     }
@@ -841,49 +795,21 @@ impl Host {
         let _ = panel.window.update(cx, |_, window, _| window.refresh());
     }
 
-    fn discover_and_load(&self, cx: &mut App) {
-        for result in self.manager.borrow_mut().discover() {
-            match result {
-                Ok(manifest) => {
-                    let known = self.state.borrow().plugin(manifest.id()).is_some();
-                    if !known {
-                        let meta = declared(manifest.id());
-                        let places = declared_places(&meta).unwrap_or_else(|| Place::ALL.to_vec());
-                        let mut s = self.state.borrow_mut();
-                        s.plugins.push(PluginInfo {
-                            id: manifest.id().into(),
-                            name: manifest.name().into(),
-                            source: Source::Js,
-                            place: places[0],
-                            places,
-                            needs_focus: true,
-                            // Found in the folder but not built in: off until turned on.
-                            enabled: false,
-                            loaded: false,
-                            error: None,
-                        });
-                    }
-                }
-                Err(error) => self.state.borrow_mut().log(format!("plugin manifest: {error}")),
-            }
-        }
-        {
-            let mut s = self.state.borrow_mut();
-            // Settings may have turned on a discovered plugin; read them again for those.
-            s.load_settings();
-            s.fix_places();
-        }
+    fn load_enabled(&self, cx: &mut App) {
         let enabled: Vec<String> =
-            self.state.borrow().plugins.iter().filter(|p| p.enabled).map(|p| p.id.clone()).collect();
+            self.state.borrow().tools.iter().filter(|p| p.enabled).map(|p| p.id.clone()).collect();
         for id in enabled {
             self.load(&id, cx);
         }
         self.sync_roots(cx);
     }
 
-    /// Loads one plugin into its panel's window.
+    /// Puts a tool's view in its panel.
     fn load(&self, id: &str, cx: &mut App) {
-        let Some(info) = self.state.borrow().plugin(id).cloned() else {
+        let Some(info) = self.state.borrow().tool(id).cloned() else {
+            return;
+        };
+        let Some(tool) = self.tools.iter().find(|p| p.entry.id == id) else {
             return;
         };
         if info.loaded {
@@ -891,69 +817,37 @@ impl Host {
         }
         let panel = self.panel(info.place);
         let root = panel.root.clone();
-        let result: anyhow::Result<AnyView> = panel
-            .window
-            .update(cx, |_, window, cx| match info.source {
-                Source::Rust => {
-                    let make = self
-                        .plugins
-                        .iter()
-                        .find(|p| p.entry.id == id)
-                        .and_then(|p| p.view.as_ref())
-                        .ok_or_else(|| anyhow::anyhow!("no Rust view for {id}"))?;
-                    let view = make(window, cx);
-                    root.update(cx, |root, _| root.native.insert(id.to_string(), view.clone()));
-                    Ok(view.view())
-                }
-                Source::Js => {
-                    let mut manager = self.manager.borrow_mut();
-                    manager.load(&self.runtime, id, |_| true, window, cx)?;
-                    Ok(manager.plugin(id).expect("just loaded").view().clone().into())
-                }
-            })
-            .and_then(|r| r);
+        let _ = panel.window.update(cx, |_, window, cx| {
+            let view = (tool.view)(window, cx);
+            root.update(cx, |root, cx| {
+                root.views.insert(id.to_string(), view);
+                cx.notify();
+            });
+        });
         let mut s = self.state.borrow_mut();
-        match result {
-            Ok(view) => {
-                panel.root.update(cx, |root, cx| {
-                    root.views.insert(id.to_string(), view);
-                    cx.notify();
-                });
-                let p = s.plugin_mut(id).unwrap();
-                p.loaded = true;
-                p.error = None;
-                s.log(format!("loaded {id} in the {}", info.place.label()));
-            }
-            Err(error) => {
-                s.plugin_mut(id).unwrap().error = Some(format!("{error:#}"));
-                s.log(format!("could not load {id}: {error:#}"));
-            }
-        }
+        s.tool_mut(id).unwrap().loaded = true;
+        s.log(format!("{id} in the {}", info.place.label()));
     }
 
+    /// Takes a tool's view out of its panel, after saving what it changed.
     fn unload(&self, id: &str, cx: &mut App) {
-        let Some(info) = self.state.borrow().plugin(id).cloned() else {
+        let Some(info) = self.state.borrow().tool(id).cloned() else {
             return;
         };
         if !info.loaded {
             return;
         }
-        if info.source == Source::Rust {
-            self.sync_plugins(cx);
-        } else {
-            self.manager.borrow_mut().unload(id);
-        }
+        self.sync_tools(cx);
         self.panel(info.place).root.update(cx, |root, cx| {
             root.views.remove(id);
-            root.native.remove(id);
             cx.notify();
         });
         let mut s = self.state.borrow_mut();
-        s.plugin_mut(id).unwrap().loaded = false;
-        s.log(format!("unloaded {id}"));
+        s.tool_mut(id).unwrap().loaded = false;
+        s.log(format!("{id} off"));
     }
 
-    /// Keeps each panel's active plugin pointing at something usable in that
+    /// Keeps each panel's active tool pointing at something usable in that
     /// panel, and redraws every panel.
     fn sync_roots(&self, cx: &mut App) {
         {
@@ -983,13 +877,13 @@ impl Host {
             }
             Command::Summon(place) => self.summon(place, cx),
             Command::Dismiss(place) => self.dismiss(place, cx),
-            Command::SetPlugin(id, on) => {
-                if let Some(p) = self.state.borrow_mut().plugin_mut(&id) {
+            Command::SetTool(id, on) => {
+                if let Some(p) = self.state.borrow_mut().tool_mut(&id) {
                     p.enabled = on;
                 }
                 if !on {
                     // Its panel may be up showing it.
-                    let place = self.state.borrow().plugin(&id).map(|p| p.place);
+                    let place = self.state.borrow().tool(&id).map(|p| p.place);
                     if let Some(place) = place
                         && self.state.borrow().panel(place).active == id
                     {
@@ -1004,9 +898,9 @@ impl Host {
                 self.sync_roots(cx);
                 self.state.borrow().save_settings();
             }
-            Command::SetPluginPlace(id, place) => self.move_plugin(&id, place, cx),
+            Command::SetToolPlace(id, place) => self.move_tool(&id, place, cx),
             Command::Activate(id) => {
-                let place = self.state.borrow().plugin(&id).filter(|p| p.enabled && p.loaded).map(|p| p.place);
+                let place = self.state.borrow().tool(&id).filter(|p| p.enabled && p.loaded).map(|p| p.place);
                 if let Some(place) = place {
                     self.state.borrow_mut().panel_mut(place).active = id;
                     self.sync_roots(cx);
@@ -1016,7 +910,7 @@ impl Host {
                     }
                 }
             }
-            Command::NextPlugin(place, step) => {
+            Command::NextTool(place, step) => {
                 let next = {
                     let s = self.state.borrow();
                     let ids: Vec<&String> = s.usable(place).map(|p| &p.id).collect();
@@ -1067,17 +961,17 @@ impl Host {
                 self.show_main(cx);
             }
             Command::Quit => {
-                self.sync_plugins(cx);
+                self.sync_tools(cx);
                 win::remove_tray();
                 cx.quit();
             }
         }
     }
 
-    /// Moves a plugin to another panel: unloads it from its window and loads
-    /// it in the new one. Refused (logged) for a place the plugin doesn't allow.
-    fn move_plugin(&self, id: &str, place: Place, cx: &mut App) {
-        let Some(info) = self.state.borrow().plugin(id).cloned() else {
+    /// Moves a tool to another panel: unloads it from its window and loads
+    /// it in the new one. Refused (logged) for a place the tool doesn't allow.
+    fn move_tool(&self, id: &str, place: Place, cx: &mut App) {
+        let Some(info) = self.state.borrow().tool(id).cloned() else {
             return;
         };
         if info.place == place {
@@ -1090,7 +984,7 @@ impl Host {
         self.unload(id, cx);
         {
             let mut s = self.state.borrow_mut();
-            s.plugin_mut(id).unwrap().place = place;
+            s.tool_mut(id).unwrap().place = place;
             s.save_settings();
         }
         if info.enabled {
@@ -1121,9 +1015,9 @@ impl Host {
             let others: Vec<Panel> = s.panels.iter().filter(|o| o.place != place && o.shown).cloned().collect();
             (hwnd, others, s.active_needs_focus(place))
         };
-        // Rust plugin views show the latest state, e.g. the sidebar's scratchpad
+        // Rust tool views show the latest state, e.g. the sidebar's scratchpad
         // shows text the main window's page changed a moment ago.
-        self.sync_plugins(cx);
+        self.sync_tools(cx);
         let previous = match win::foreground() {
             Some(fg) if fg == hwnd => None,
             Some(fg) => {
@@ -1147,9 +1041,7 @@ impl Host {
         self.redraw(place, cx);
     }
 
-    /// Gives a panel's active plugin the keyboard: a Rust view focuses what
-    /// it names (the scratchpad's editor); a JS plugin gets GPUI's next tab stop, since gpui-shell
-    /// gives scripts no way to focus a `Textarea` themselves.
+    /// Gives a panel's active tool the keyboard (what its view names), if it takes it.
     pub fn focus_active(&self, place: Place, cx: &mut App) {
         if !self.state.borrow().active_needs_focus(place) {
             return;
@@ -1198,7 +1090,7 @@ impl Host {
             s.revision.bump();
         }
         win::hide(hwnd);
-        self.sync_plugins(cx);
+        self.sync_tools(cx);
     }
 }
 
@@ -1217,7 +1109,7 @@ fn spawn_hotkey_loop(host: Rc<Host>, place: Place, cx: &mut App) {
     .detach();
 }
 
-/// Runs queued commands on the main thread (plugins and views queue them,
+/// Runs queued commands on the main thread (tools and views queue them,
 /// since a host function must not re-enter the JS engine).
 /// Runs what was picked from the tray icon (PRD H4).
 fn spawn_tray_loop(host: Rc<Host>, tray: Arc<Tray>, cx: &mut App) {
@@ -1255,14 +1147,14 @@ fn spawn_command_loop(host: Rc<Host>, cx: &mut App) {
     .detach();
 }
 
-/// Keeps Rust plugin views and their state in step (the sidebar's scratchpad
-/// and the main window's page), and has plugins write what changed to disk
+/// Keeps Rust tool views and their state in step (the sidebar's scratchpad
+/// and the main window's page), and has tools write what changed to disk
 /// (PRD goal 4: on disk within ~a second).
 fn spawn_sync(host: Rc<Host>, cx: &mut App) {
     cx.spawn(async move |cx: &mut AsyncApp| {
         loop {
             cx.background_executor().timer(Duration::from_millis(400)).await;
-            cx.update(|cx| host.sync_plugins(cx));
+            cx.update(|cx| host.sync_tools(cx));
         }
     })
     .detach();

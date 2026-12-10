@@ -1,6 +1,6 @@
 // @ts-check
 // Settings (PRD H6): each panel on or off, its size and margins, its hotkey
-// (read-only here: set in settings.json, applied on restart); each plugin on
+// (read-only here: set in settings.json, applied on restart); each tool on
 // or off (Rust loads or unloads it for real) and where it goes among the
 // places it allows. Everything is saved to %APPDATA%\sol\settings.json.
 import { View, div } from "gpui-kit";
@@ -8,7 +8,7 @@ import { v_flex, h_flex, Button } from "gpui-base";
 import * as sol from "sol";
 import { theme as t } from "./theme.js";
 /** @import { AsyncContext, Context, Element } from "gpui-kit" */
-/** @import { SolState, SolPlugin, SolPanel, Place } from "sol" */
+/** @import { SolState, SolTool, SolPanel, Place } from "sol" */
 
 /** @type {[Place, string, string][]} place, label, short label */
 const PLACES = [
@@ -45,9 +45,9 @@ export default class Settings extends View {
       .child(div().text_size(18).font_semibold().child("Settings"))
       .child(
         group(
-          "Plugins",
-          "Off unloads a plugin; on loads it again. Moving one reloads it in that panel. Greyed-out places are ones the plugin doesn't allow.",
-          s.plugins.map((p) => pluginRow(p)),
+          "Tools",
+          "Off unloads a tool; on loads it again. Moving one reloads it in that panel. Greyed-out places are ones the tool doesn't allow.",
+          s.tools.map((p) => toolRow(p)),
         ),
       )
       .children(
@@ -78,14 +78,12 @@ export default class Settings extends View {
   }
 }
 
-/** @param {SolPlugin} p */
-function pluginRow(p) {
-  const detail = [p.source === "rust" ? "Built in (Rust)" : "JS plugin", p.needs_focus ? "takes the keyboard" : "no keyboard"]
-    .filter(Boolean)
-    .join(" · ");
+/** @param {SolTool} p */
+function toolRow(p) {
+  const detail = p.needs_focus ? "Takes the keyboard" : "Leaves the keyboard to the app underneath";
   return settingRow(
     p.name,
-    p.error ? `Error: ${p.error}` : detail,
+    detail,
     h_flex()
       .gap(12)
       .items_center()
@@ -95,13 +93,12 @@ function pluginRow(p) {
           .children(
             PLACES.map(([place, , short]) =>
               p.places.includes(place)
-                ? segment(`place-${p.id}-${place}`, short, p.place === place, () => sol.set_plugin_place(p.id, place))
+                ? segment(`place-${p.id}-${place}`, short, p.place === place, () => sol.set_tool_place(p.id, place))
                 : disabledSegment(`place-${p.id}-${place}`, short),
             ),
           ),
       )
-      .child(toggle(`plugin-${p.id}`, p.enabled, (on) => sol.set_plugin(p.id, on))),
-    Boolean(p.error),
+      .child(toggle(`tool-${p.id}`, p.enabled, (on) => sol.set_tool(p.id, on))),
   );
 }
 
@@ -245,7 +242,7 @@ function segment(id, caption, on, action) {
     .child(caption);
 }
 
-/** A place the plugin doesn't allow: shown, greyed out, not clickable.
+/** A place the tool doesn't allow: shown, greyed out, not clickable.
  * @param {string} id @param {string} caption */
 function disabledSegment(id, caption) {
   return div()

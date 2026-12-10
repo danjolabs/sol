@@ -7,9 +7,9 @@
 //!
 //! - `state`: nothing, just the reply.
 //! - `panel/<left|right|top|bottom>/<toggle|show|hide|on|off>` 
-//! - `plugin/<id>` or `plugin/<id>/show`: make it active and show its panel.
-//! - `plugin/<id>/<activate|on|off>`, `plugin/<id>/place/<left|right|top|bottom>`
-//!   (only to a place the plugin allows)
+//! - `tool/<id>` or `tool/<id>/show`: make it active and show its panel.
+//! - `tool/<id>/<activate|on|off>`, `tool/<id>/place/<left|right|top|bottom>`
+//!   (only to a place the tool allows)
 //! - `app/show[/<page>]` (open the main window, or bring it to the front, e.g.
 //!   `app/show/settings`), `app/quit`
 //!
@@ -105,14 +105,14 @@ fn parse(host: &Host, path: &str) -> Result<Vec<Command>, String> {
                 other => return Err(format!("unknown panel action `{other}`")),
             }
         }
-        ["plugin", id, rest @ ..] => {
-            let plugin = s.plugin(id).ok_or_else(|| format!("unknown plugin `{id}`"))?;
-            let ready = plugin.enabled && plugin.loaded;
+        ["tool", id, rest @ ..] => {
+            let tool = s.tool(id).ok_or_else(|| format!("unknown tool `{id}`"))?;
+            let ready = tool.enabled && tool.loaded;
             let id = id.to_string();
             match rest {
-                [] | ["show"] if !ready => return Err(format!("plugin `{id}` is off")),
+                [] | ["show"] if !ready => return Err(format!("tool `{id}` is off")),
                 [] | ["show"] => {
-                    let place = plugin.place;
+                    let place = tool.place;
                     let mut commands = vec![Command::Activate(id)];
                     if !s.panel(place).shown {
                         commands.push(Command::Summon(place));
@@ -120,16 +120,16 @@ fn parse(host: &Host, path: &str) -> Result<Vec<Command>, String> {
                     commands
                 }
                 ["activate"] => vec![Command::Activate(id)],
-                ["on"] => vec![Command::SetPlugin(id, true)],
-                ["off"] => vec![Command::SetPlugin(id, false)],
+                ["on"] => vec![Command::SetTool(id, true)],
+                ["off"] => vec![Command::SetTool(id, false)],
                 ["place", which] => {
                     let to = place(which)?;
-                    if !plugin.places.contains(&to) {
-                        return Err(format!("plugin `{id}` can't be placed in the {}", to.label()));
+                    if !tool.places.contains(&to) {
+                        return Err(format!("tool `{id}` can't be placed in the {}", to.label()));
                     }
-                    vec![Command::SetPluginPlace(id, to)]
+                    vec![Command::SetToolPlace(id, to)]
                 }
-                _ => return Err(format!("unknown plugin action `{}`", rest.join("/"))),
+                _ => return Err(format!("unknown tool action `{}`", rest.join("/"))),
             }
         }
         _ => return Err(format!("unknown command `{path}`")),

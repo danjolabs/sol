@@ -1,4 +1,4 @@
-//! The scratchpad: one text, edited from two places — the sidebar plugin (a
+//! The scratchpad: one text, edited from two places — the sidebar tool (a
 //! Rust gpui-base `Textarea`, the editor the spike measured at ~4–5 ms per key
 //! up to 100k lines) and the main window's Scratchpad page (JS, through the
 //! `scratchpad` module). Both sync through `Store`, which owns the text and
@@ -18,7 +18,7 @@ use gpui_shell::{
     },
 };
 
-use super::{Entry, NativePlugin, PluginView};
+use super::{Entry, Tool, ToolView};
 use crate::{
     host::{Place, data_dir},
     revision::Revision,
@@ -26,23 +26,21 @@ use crate::{
 
 /// The scratchpad: the sidebar's editor, the main window's `scratchpad`
 /// module, and the text on disk.
-pub fn plugin() -> NativePlugin {
+pub fn tool() -> Tool {
     let store = Store::open(data_dir().join("scratchpad.md"));
     let view_store = store.clone();
     let save_store = store.clone();
-    NativePlugin {
+    Tool {
         entry: Entry {
             id: "scratchpad",
             name: "Scratchpad",
             place: Place::Left,
             // A note wants the full height.
-            places: Some(vec![Place::Left, Place::Right]),
+            places: &[Place::Left, Place::Right],
             needs_focus: true,
         },
         modules: vec![module(&store)],
-        view: Some(Box::new(move |window, cx| {
-            Rc::new(cx.new(|cx| Scratchpad::new(view_store.clone(), window, cx)))
-        })),
+        view: Box::new(move |window, cx| Rc::new(cx.new(|cx| Scratchpad::new(view_store.clone(), window, cx)))),
         start: None,
         save: Some(Box::new(move || Ok(save_store.borrow_mut().save()?))),
     }
@@ -167,7 +165,7 @@ impl Render for Scratchpad {
     }
 }
 
-impl PluginView for Entity<Scratchpad> {
+impl ToolView for Entity<Scratchpad> {
     fn view(&self) -> AnyView {
         self.clone().into()
     }

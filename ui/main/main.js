@@ -1,6 +1,6 @@
 // @ts-check
 // Sol's main window: an app-drawn title bar over a page list and the page.
-// Pages: one per plugin (the scratchpad, the pomodoro) and Settings.
+// Pages: one per tool (the scratchpad, the pomodoro) and Settings.
 // Closing the window leaves Sol running (in the tray); the tray icon, `sol` or
 // `sol://app/show[/<page>]` reopens it.
 import { View, div } from "gpui-kit";
@@ -20,7 +20,7 @@ const PLATFORM = sol.platform();
 const PAGES = [
   { page: "scratchpad", label: "Scratchpad", hint: "The same text as the sidebar's scratchpad" },
   { page: "pomodoro", label: "Pomodoro", hint: "The same timer as the pomodoro panel" },
-  { page: "settings", label: "Settings", hint: "Panels, hotkeys and plugins" },
+  { page: "settings", label: "Settings", hint: "Panels, hotkeys and tools" },
 ];
 
 export default class Main extends View {

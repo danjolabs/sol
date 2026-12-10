@@ -1,16 +1,16 @@
-//! A panel window's Rust root: a header with the plugin switcher above the
-//! active plugin's view, with resize handles on the edges facing the desktop.
+//! A panel window's Rust root: a header with the tool switcher above the
+//! active tool's view, with resize handles on the edges facing the desktop.
 
 use std::{collections::HashMap, rc::Rc};
 
 use gpui_shell::gpui::{
-    AnyElement, AnyView, AppContext as _, Context, CursorStyle, DragMoveEvent, EmptyView, FocusHandle,
+    AnyElement, AppContext as _, Context, CursorStyle, DragMoveEvent, EmptyView, FocusHandle,
     FontWeight, InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton, ParentElement as _, Render,
     SharedString, StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _, px, rgb,
 };
 
 use super::{Command, MAX_HEIGHT, MAX_WIDTH, MIN_HEIGHT, MIN_WIDTH, Place, Shared};
-use crate::{plugin::PluginView, win};
+use crate::{tools::ToolView, win};
 
 /// Grab area of a resize handle, logical px.
 const HANDLE: f32 = 6.;
@@ -59,17 +59,15 @@ fn edges(place: Place) -> &'static [Edge] {
 pub struct PanelRoot {
     state: Shared,
     place: Place,
-    /// Loaded plugins' views, by id.
-    pub views: HashMap<String, AnyView>,
-    /// Loaded Rust plugins' views, by id (also in `views`).
-    pub native: HashMap<String, Rc<dyn PluginView>>,
+    /// Its tools' views, by id.
+    pub views: HashMap<String, Rc<dyn ToolView>>,
     focus: FocusHandle,
     drag: Option<Drag>,
 }
 
 impl PanelRoot {
     pub fn new(state: Shared, place: Place, cx: &mut Context<Self>) -> Self {
-        Self { state, place, views: HashMap::new(), native: HashMap::new(), focus: cx.focus_handle(), drag: None }
+        Self { state, place, views: HashMap::new(), focus: cx.focus_handle(), drag: None }
     }
 
     fn push(&self, command: Command) {
@@ -142,23 +140,13 @@ impl PanelRoot {
         .into_any_element()
     }
 
-    /// Moves the keyboard into the active plugin.
+    /// Moves the keyboard into the active tool: what its view names.
     pub fn focus_active(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let active = self.state.borrow().panel(self.place).active.clone();
-        if let Some(view) = self.native.get(&active) {
-            view.focus_handle(cx).focus(window, cx);
-            return;
+        match self.views.get(&active) {
+            Some(view) => view.focus_handle(cx).focus(window, cx),
+            None => window.focus(&self.focus, cx),
         }
-        // A JS plugin: its first tab stop. The tab stops are the last frame's,
-        // so after a plugin switch try again once the new view has painted.
-        window.focus(&self.focus, cx);
-        window.focus_next(cx);
-        let root_focus = self.focus.clone();
-        window.on_next_frame(move |window, cx| {
-            if root_focus.is_focused(window) {
-                window.focus_next(cx);
-            }
-        });
     }
 }
 
@@ -177,9 +165,9 @@ impl Render for PanelRoot {
         let flush = panel.flush();
         drop(s);
 
-        let body = self.views.get(&active).cloned();
+        let body = self.views.get(&active).map(|view| view.view());
         let state = self.state.clone();
-        // Last children, so they sit on top of the plugin's view.
+        // Last children, so they sit on top of the tool's view.
         let handles: Vec<AnyElement> = edges(place).iter().map(|&edge| self.handle(edge, cx)).collect();
 
         div()
@@ -204,7 +192,7 @@ impl Render for PanelRoot {
             .on_drag_move(cx.listener(|this, _: &DragMoveEvent<Resize>, _, _| this.resize_to_cursor()))
             .on_mouse_up(MouseButton::Left, cx.listener(|this, _, _, _| this.end_resize()))
             .on_mouse_up_out(MouseButton::Left, cx.listener(|this, _, _, _| this.end_resize()))
-            // Capture phase: Escape and Ctrl+Tab reach the host before a plugin's editor.
+            // Capture phase: Escape and Ctrl+Tab reach the host before a tool's editor.
             .capture_key_down(cx.listener(|this, event: &KeyDownEvent, _window, cx| {
                 let k = &event.keystroke;
                 let m = &k.modifiers;
@@ -212,7 +200,7 @@ impl Render for PanelRoot {
                     this.push(Command::Dismiss(this.place));
                     cx.stop_propagation();
                 } else if k.key == "tab" && m.control {
-                    this.push(Command::NextPlugin(this.place, if m.shift { -1 } else { 1 }));
+                    this.push(Command::NextTool(this.place, if m.shift { -1 } else { 1 }));
                     cx.stop_propagation();
                 }
             }))
@@ -257,7 +245,7 @@ impl Render for PanelRoot {
                     .p_4()
                     .text_sm()
                     .text_color(rgb(MUTED))
-                    .child("No plugin here. Turn one on or move one here in Sol's Settings."),
+                    .child("No tool here. Turn one on or move one here in Sol's Settings."),
             }))
             .children(handles)
     }
