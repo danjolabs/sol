@@ -59,12 +59,12 @@ fn main() {
     let timer = pomodoro::new();
     host::export_modules(&state, &store, &timer);
 
-    gpui_platform::application().run(move |cx: &mut App| {
+    gpui_kit::application().run(move |cx: &mut App| {
         // The gpui-component catalog and the base layer (plugins import `gpui-base`).
         gpui_shell::components::init(cx);
-        let theme = gpui_base::Theme::global_mut(cx);
-        theme.appearance = gpui_base::ThemeAppearance::Light;
-        theme.tokens.colors = gpui_base::ColorTokens::light();
+        let theme = gpui_kit::base::Theme::global_mut(cx);
+        theme.appearance = gpui_kit::base::ThemeAppearance::Light;
+        theme.tokens.colors = gpui_kit::base::ColorTokens::light();
         theme.tokens.colors.surface = gpui_shell::gpui::rgb(0xffffff).into();
         theme.tokens.colors.border = gpui_shell::gpui::rgb(0xe4e4e7).into();
         let components = gpui_shell::components::components().expect("build component catalog");

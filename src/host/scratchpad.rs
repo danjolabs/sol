@@ -9,7 +9,7 @@
 
 use std::{cell::RefCell, io, path::PathBuf, rc::Rc, sync::Arc};
 
-use gpui_base::input::{Textarea, TextareaState};
+use gpui_kit::base::input::{Textarea, TextareaState};
 use gpui_shell::{
     HostModule, HostValue,
     gpui::{

@@ -8330,8 +8330,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "event-listener",
- "gpui-base",
- "gpui-fast-platform",
+ "gpui-kit",
  "gpui-shell",
  "raw-window-handle",
  "serde_json",
