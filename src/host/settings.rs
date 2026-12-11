@@ -57,6 +57,13 @@ impl Render for SettingsView {
             (s.tools.clone(), s.panels.clone())
         };
         let state = &self.state;
+        let hidden = self.state.borrow().hide_from_capture;
+        let capture = setting_row(
+            "Hide panels from screen capture",
+            "Screen sharing in calls, recorders and screenshots show what is behind the panels.",
+            toggle("hide-from-capture".into(), hidden, send(state, Command::SetHideFromCapture(!hidden))),
+            false,
+        );
         let quit = setting_row(
             "Quit Sol",
             "Closing this window keeps Sol running in the tray. Quitting stops the hotkeys and panels.",
@@ -104,7 +111,7 @@ impl Render for SettingsView {
                                 Some("Off takes a tool out of its panel. Greyed-out places are ones the tool doesn't allow."),
                                 tools.iter().map(|t| tool_row(state, t)).collect(),
                             ))
-                            .child(group("Sol", None, vec![quit])),
+                            .child(group("Sol", None, vec![capture, quit])),
                     )
                     .child(self.panels_column(&panels, cx)),
             )

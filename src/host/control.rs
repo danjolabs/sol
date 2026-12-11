@@ -79,6 +79,8 @@ fn parse(host: &Host, path: &str) -> Result<Vec<Command>, String> {
         ["app", "show"] => vec![Command::ShowMain(None)],
         ["app", "show", page] => vec![Command::ShowMain(Some(page.to_string()))],
         ["app", "quit"] => vec![Command::Quit],
+        ["app", "hide-from-capture", "on"] => vec![Command::SetHideFromCapture(true)],
+        ["app", "hide-from-capture", "off"] => vec![Command::SetHideFromCapture(false)],
         ["panel", which, action] => {
             let place = place(which)?;
             let shown = s.panel(place).shown;

@@ -21,6 +21,10 @@ pub struct SettingsFile {
     pub tool_places: BTreeMap<String, Place>,
     /// Whether each tool is on, by tool id.
     pub tools_enabled: BTreeMap<String, bool>,
+    /// Keeps the panels out of screen capture: screen sharing in calls,
+    /// recorders and screenshots show what is behind them. Windows 10 2004 and later.
+    #[serde(default = "on")]
+    pub hide_from_capture: bool,
     /// The old name of `tool_places`: read, never written.
     #[serde(skip_serializing)]
     #[schemars(skip)]
@@ -29,6 +33,10 @@ pub struct SettingsFile {
     #[serde(skip_serializing)]
     #[schemars(skip)]
     pub plugins_enabled: BTreeMap<String, bool>,
+}
+
+fn on() -> bool {
+    true
 }
 
 /// One entry per panel.
@@ -142,6 +150,7 @@ mod tests {
         assert_eq!(file.panels.left.width, Some(400.));
         assert!(file.panels.left.enabled, "unset fields take their defaults");
         assert!(file.panels.top.enabled);
+        assert!(file.hide_from_capture, "panels are hidden from capture unless turned off");
         assert_eq!(file.plugin_places.get("scratchpad"), Some(&Place::Right));
         assert_eq!(file.plugins_enabled.get("pomodoro"), Some(&false));
     }

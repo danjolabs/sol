@@ -22,7 +22,7 @@ mod imp {
         UI::WindowsAndMessaging::{
             GWL_EXSTYLE, GWL_STYLE, GetClientRect, GetWindowLongPtrW, MB_ICONASTERISK, SWP_FRAMECHANGED,
             SWP_NOACTIVATE, SWP_NOZORDER, SetWindowLongPtrW, SetWindowPos, WS_BORDER, WS_CAPTION, WS_DLGFRAME,
-            WS_EX_WINDOWEDGE, WS_POPUP, WS_THICKFRAME,
+            SetWindowDisplayAffinity, WDA_EXCLUDEFROMCAPTURE, WDA_NONE, WS_EX_WINDOWEDGE, WS_POPUP, WS_THICKFRAME,
         },
     };
 
@@ -75,6 +75,13 @@ mod imp {
         }
     }
 
+    /// Hides it from every capture, the user's own screenshots included, not
+    /// only screen sharing. `WDA_EXCLUDEFROMCAPTURE` needs Windows 10 2004.
+    pub fn set_hidden_from_capture(own: NativeHandle, hidden: bool) -> bool {
+        let affinity = if hidden { WDA_EXCLUDEFROMCAPTURE } else { WDA_NONE };
+        unsafe { SetWindowDisplayAffinity(hwnd(own), affinity) != 0 }
+    }
+
     pub fn chime() {
         unsafe {
             MessageBeep(MB_ICONASTERISK);
@@ -89,10 +96,23 @@ mod imp {
         None
     }
     pub fn make_borderless(_: NativeHandle) {}
+    /// What other platforms offer:
+    /// - macOS: `NSWindow.sharingType = NSWindowSharingNone`; reportedly ignored
+    ///   by ScreenCaptureKit since macOS 15.
+    /// - Linux: only the compositor can, through rules the user writes:
+    ///   - niri: `window-rule { match app-id="..."; block-out-from "screencast" }`
+    ///     (or `"screen-capture"`).
+    ///   - Hyprland 0.50+: the `noscreenshare` rule (later `no_screen_share = on`).
+    ///   - KDE Plasma (KWin): a "Hide from Screencast" setting, reportedly reset
+    ///     between sessions.
+    ///   - GNOME (Mutter): none.
+    pub fn set_hidden_from_capture(_: NativeHandle, _: bool) -> bool {
+        false
+    }
     pub fn chime() {}
 }
 
 pub fn native_handle(window: &Window) -> Option<NativeHandle> {
     imp::native_handle(window)
 }
-pub use imp::{chime, make_borderless};
+pub use imp::{chime, make_borderless, set_hidden_from_capture};

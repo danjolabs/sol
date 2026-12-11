@@ -327,6 +327,7 @@ pub enum Command {
         margin_x: f32,
         margin_y: f32,
     },
+    SetHideFromCapture(bool),
     /// Opens the main window, or brings it to the front; on a page if given
     /// (`"settings"`, a tool id, …).
     ShowMain(Option<String>),
@@ -336,6 +337,7 @@ pub enum Command {
 pub struct SolState {
     pub tools: Vec<ToolInfo>,
     pub panels: [Panel; 4],
+    pub hide_from_capture: bool,
     /// The main window should switch to this page: (request id, page). The id
     /// goes up on every request so the main window can tell a new one from an old one.
     pub page_request: (u64, String),
@@ -364,6 +366,7 @@ impl SolState {
         let mut state = Self {
             tools: tools.iter().map(ToolInfo::built_in).collect(),
             panels: Place::ALL.map(Panel::new),
+            hide_from_capture: true,
             page_request: (0, String::new()),
             log: VecDeque::new(),
             commands: VecDeque::new(),
@@ -399,6 +402,7 @@ impl SolState {
             panel.set_size(v.width.unwrap_or(panel.width), v.height.unwrap_or(panel.height));
             panel.hotkey_setting = v.hotkey.clone();
         }
+        self.hide_from_capture = saved.hide_from_capture;
         for p in &mut self.tools {
             if let Some(&place) = saved.tool_places.get(&p.id).or(saved.plugin_places.get(&p.id)) {
                 p.place = place;
@@ -426,6 +430,7 @@ impl SolState {
             file.tool_places.insert(t.id.clone(), t.place);
             file.tools_enabled.insert(t.id.clone(), t.enabled);
         }
+        file.hide_from_capture = self.hide_from_capture;
         let path = settings_path();
         if let Err(error) = file.write(&path) {
             eprintln!("sol: could not write {}: {error}", path.display());
@@ -486,6 +491,7 @@ impl SolState {
         json!({
             "revision": self.revision.get() as f64,
             "panels": self.panels.iter().map(Panel::snapshot).collect::<Vec<_>>(),
+            "hide_from_capture": self.hide_from_capture,
             "page_request": { "id": self.page_request.0 as f64, "page": self.page_request.1 },
             "tools": self.tools.iter().map(|p| json!({
                 "id": p.id,
@@ -604,10 +610,13 @@ fn open_panel(state: &Shared, place: Place, cx: &mut App) -> Task<PanelHost> {
         let window: AnyWindowHandle = opening.await.expect("open Sol panel window").into();
         cx.update(|cx| {
             let hwnd = window.update(cx, |_, window, _| native::native_handle(window)).ok().flatten();
+            let mut s = state.borrow_mut();
             if let Some(hwnd) = hwnd {
                 native::make_borderless(hwnd);
+                if s.hide_from_capture && !native::set_hidden_from_capture(hwnd, true) {
+                    s.log(format!("{} not hidden from capture", place.label()));
+                }
             }
-            let mut s = state.borrow_mut();
             let panel = s.panel_mut(place);
             panel.hwnd = hwnd;
             panel.apply_dock();
@@ -973,6 +982,23 @@ impl Host {
                 drop(s);
                 // The border depends on whether the panel is flush with the edges.
                 self.panel(place).root.update(cx, |_, cx| cx.notify());
+            }
+            Command::SetHideFromCapture(on) => {
+                let mut s = self.state.borrow_mut();
+                s.hide_from_capture = on;
+                let failed: Vec<&str> = s
+                    .panels
+                    .iter()
+                    .filter(|p| p.hwnd.is_some_and(|hwnd| !native::set_hidden_from_capture(hwnd, on)))
+                    .map(|p| p.place.label())
+                    .collect();
+                let line = if failed.is_empty() {
+                    format!("panels {} screen capture", if on { "hidden from" } else { "shown in" })
+                } else {
+                    format!("capture setting not applied to: {}", failed.join(", "))
+                };
+                s.log(line);
+                s.save_settings();
             }
             Command::ShowMain(page) => {
                 {
