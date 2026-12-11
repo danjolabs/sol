@@ -44,15 +44,35 @@ pub use control::unregister_scheme;
 use panel::PanelRoot;
 use settings_file::{PanelSettings, SettingsFile};
 
-/// Default sizes, logical px.
-pub const SIDE_WIDTH: f32 = 380.;
-pub const CENTER_WIDTH: f32 = 420.;
-pub const CENTER_HEIGHT: f32 = 220.;
-pub const MIN_WIDTH: f32 = 240.;
-pub const MAX_WIDTH: f32 = 1600.;
-pub const MIN_HEIGHT: f32 = 120.;
-pub const MAX_HEIGHT: f32 = 1000.;
-pub const MAX_MARGIN: f32 = 400.;
+/// A panel's size and margin limits, and its default size (logical px).
+#[derive(Clone, Copy)]
+pub struct Limits {
+    pub width: (f32, f32),
+    pub default_width: f32,
+    /// Center panels only: side panels are as tall as the work area allows.
+    pub height: Option<(f32, f32)>,
+    pub default_height: f32,
+    /// Side panels: from the screen edge. Center panels are centered (0).
+    pub margin_x: f32,
+    /// Side panels: from the top and bottom. Center panels: from their edge.
+    pub margin_y: f32,
+}
+
+/// Phone to just past tablet portrait (768), so a web page in it gets its
+/// narrow or tablet layout. Floating beyond 32 from the edge stops reading
+/// as docked; 200 top and bottom keeps it about 630 tall on a 1080p screen.
+const SIDE_LIMITS: Limits =
+    Limits { width: (400., 800.), default_width: 400., height: None, default_height: 240., margin_x: 32., margin_y: 200. };
+
+/// A bar over the app, not a second window: at most 720 × 400.
+const CENTER_LIMITS: Limits = Limits {
+    width: (480., 720.),
+    default_width: 600.,
+    height: Some((200., 400.)),
+    default_height: 240.,
+    margin_x: 0.,
+    margin_y: 16.,
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "lowercase")]
@@ -115,14 +135,17 @@ impl Place {
     pub fn is_side(self) -> bool {
         matches!(self, Place::Left | Place::Right)
     }
-    /// Tried in order when settings name no hotkey. `Ctrl+Alt+Space` and
-    /// `Ctrl+Alt+K` were taken on the owner's machine during the spike.
+    pub fn limits(self) -> Limits {
+        if self.is_side() { SIDE_LIMITS } else { CENTER_LIMITS }
+    }
+    /// Tried in order when settings name no hotkey: vim's h, j, k, l for
+    /// left, down, up, right with Ctrl+Shift+Alt, then the spike's chords.
     fn default_hotkeys(self) -> &'static [&'static str] {
         match self {
-            Place::Left => &["Ctrl+Alt+H", "Ctrl+Alt+Y"],
-            Place::Right => &["Ctrl+Alt+J", "Ctrl+Alt+Space"],
-            Place::Top => &["Ctrl+Alt+U", "Ctrl+Alt+K"],
-            Place::Bottom => &["Ctrl+Alt+M", "Ctrl+Alt+N"],
+            Place::Left => &["Ctrl+Shift+Alt+H", "Ctrl+Alt+H"],
+            Place::Bottom => &["Ctrl+Shift+Alt+J", "Ctrl+Alt+M"],
+            Place::Top => &["Ctrl+Shift+Alt+K", "Ctrl+Alt+U"],
+            Place::Right => &["Ctrl+Shift+Alt+L", "Ctrl+Alt+J"],
         }
     }
 }
@@ -202,8 +225,8 @@ impl Panel {
             enabled: true,
             margin_x: 0.,
             margin_y: 0.,
-            width: if place.is_side() { SIDE_WIDTH } else { CENTER_WIDTH },
-            height: CENTER_HEIGHT,
+            width: place.limits().default_width,
+            height: place.limits().default_height,
             active: String::new(),
             shown: false,
             hwnd: None,
@@ -212,6 +235,22 @@ impl Panel {
             hotkey: None,
             hotkey_error: None,
         }
+    }
+
+    /// Sets the size, within the place's limits (`height` is ignored for side panels).
+    pub fn set_size(&mut self, width: f32, height: f32) {
+        let limits = self.place.limits();
+        self.width = width.round().clamp(limits.width.0, limits.width.1);
+        if let Some((min, max)) = limits.height {
+            self.height = height.round().clamp(min, max);
+        }
+    }
+
+    /// Sets the margins, within the place's limits.
+    pub fn set_margins(&mut self, margin_x: f32, margin_y: f32) {
+        let limits = self.place.limits();
+        self.margin_x = margin_x.round().clamp(0., limits.margin_x);
+        self.margin_y = margin_y.round().clamp(0., limits.margin_y);
     }
 
     pub fn apply_dock(&self) {
@@ -230,7 +269,7 @@ impl Panel {
         match self.place {
             Place::Left | Place::Right => {
                 let w = px(self.width).min(aw - mx);
-                let h = (ah - 2 * my).max(px(MIN_HEIGHT));
+                let h = (ah - 2 * my).max(px(200.));
                 let left = if self.place == Place::Left { a.left + mx } else { a.right - mx - w };
                 win::Rect { left, top: a.top + my, right: left + w, bottom: a.top + my + h }
             }
@@ -352,14 +391,8 @@ impl SolState {
         for panel in &mut self.panels {
             let v = saved.panels.get(panel.place);
             panel.enabled = v.enabled;
-            panel.margin_x = v.margin_x.clamp(0., MAX_MARGIN);
-            panel.margin_y = v.margin_y.clamp(0., MAX_MARGIN);
-            if let Some(w) = v.width {
-                panel.width = w.clamp(MIN_WIDTH, MAX_WIDTH);
-            }
-            if let Some(h) = v.height {
-                panel.height = h.clamp(MIN_HEIGHT, MAX_HEIGHT);
-            }
+            panel.set_margins(v.margin_x, v.margin_y);
+            panel.set_size(v.width.unwrap_or(panel.width), v.height.unwrap_or(panel.height));
             panel.hotkey_setting = v.hotkey.clone();
             if let Some(active) = &v.active {
                 panel.active = active.clone();
@@ -511,7 +544,7 @@ fn main_window_options(cx: &App) -> WindowOptions {
 
 fn panel_options(cx: &App) -> WindowOptions {
     // Placed for real (`Panel::apply_dock`) right after the window exists.
-    let bounds = Bounds::centered(None, size(px(SIDE_WIDTH), px(720.)), cx);
+    let bounds = Bounds::centered(None, size(px(SIDE_LIMITS.default_width), px(720.)), cx);
     WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(bounds)),
         titlebar: None,
@@ -903,8 +936,7 @@ impl Host {
             Command::SetSize { place, width, height } => {
                 let mut s = self.state.borrow_mut();
                 let panel = s.panel_mut(place);
-                panel.width = width.clamp(MIN_WIDTH, MAX_WIDTH);
-                panel.height = height.clamp(MIN_HEIGHT, MAX_HEIGHT);
+                panel.set_size(width, height);
                 panel.apply_dock();
                 s.revision.bump();
                 s.save_settings();
@@ -912,8 +944,7 @@ impl Host {
             Command::SetMargins { place, margin_x, margin_y } => {
                 let mut s = self.state.borrow_mut();
                 let panel = s.panel_mut(place);
-                panel.margin_x = margin_x.clamp(0., MAX_MARGIN);
-                panel.margin_y = margin_y.clamp(0., MAX_MARGIN);
+                panel.set_margins(margin_x, margin_y);
                 panel.apply_dock();
                 s.revision.bump();
                 s.save_settings();

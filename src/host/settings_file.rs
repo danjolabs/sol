@@ -76,17 +76,20 @@ impl Panels {
 pub struct PanelSettings {
     /// Off: its hotkey does nothing and it stays hidden.
     pub enabled: bool,
-    /// Logical px. Unset: the default for the place.
-    #[schemars(range(min = 240, max = 1600))]
+    /// Logical px. Side panels 400–800 (default 400); center panels 480–720
+    /// (default 600). Out of range: brought into it.
+    #[schemars(range(min = 400, max = 800))]
     pub width: Option<f32>,
-    /// Logical px; center panels only (side panels are full height).
-    #[schemars(range(min = 120, max = 1000))]
+    /// Logical px; center panels only, 200–400 (default 240). Side panels are
+    /// as tall as the work area minus their margins.
+    #[schemars(range(min = 200, max = 400))]
     pub height: Option<f32>,
-    /// Logical px. Side panels: from the edge they're docked to. Unused by center panels.
-    #[schemars(range(min = 0, max = 400))]
+    /// Logical px. Side panels: from the screen edge, 0–32. Unused by center panels.
+    #[schemars(range(min = 0, max = 32))]
     pub margin_x: f32,
-    /// Logical px. Side panels: from the top and bottom of the work area. Center panels: from their edge.
-    #[schemars(range(min = 0, max = 400))]
+    /// Logical px. Side panels: from the top and bottom of the work area, 0–200.
+    /// Center panels: from their edge, 0–16.
+    #[schemars(range(min = 0, max = 200))]
     pub margin_y: f32,
     /// The chord that shows and hides it, e.g. `Ctrl+Alt+H`. Unset: Sol's
     /// defaults for the place, the first that registers. Applied on restart.
@@ -170,7 +173,7 @@ mod tests {
     #[test]
     fn schema_names_places_and_ranges() {
         let schema = serde_json::to_string(&schemars::schema_for!(SettingsFile)).unwrap();
-        for expected in [r#""left""#, r#""bottom""#, r#""maximum":1600"#, "tool_places"] {
+        for expected in [r#""left""#, r#""bottom""#, r#""maximum":800"#, "tool_places"] {
             assert!(schema.contains(expected), "schema lacks {expected}: {schema}");
         }
         assert!(!schema.contains("plugin_places"));

@@ -1,9 +1,10 @@
-//! Settings (PRD H6): each tool on or off and where it goes among the places
-//! it allows; each panel on or off, its size and margins, its hotkey
-//! (read-only here: set in settings.json, applied on restart). The panels
-//! share one section: pick one on a small map of the screen, and its
-//! settings show beside it. Every change
-//! is a `Command`, so the host applies it and saves `%APPDATA%\sol\settings.json`.
+//! Settings (PRD H6), in two columns. Left: each tool on or off and the
+//! panel it goes in, among the places it allows; quitting Sol. Right: the
+//! panels — a map of the screen showing each panel's size and margins, the
+//! picked panel's size and margins, and every panel's switch and hotkey
+//! (hotkeys are read-only here: set in settings.json, applied on restart).
+//! Every change is a `Command`, so the host applies it and saves
+//! `%APPDATA%\sol\settings.json`.
 
 use std::rc::Rc;
 
@@ -15,9 +16,19 @@ use gpui_kit::{
 
 use super::{Command, Panel, Place, Shared, ToolInfo, theme};
 
+/// The panels column, and the map in it (16:9).
+const PANELS_WIDTH: f32 = 470.;
+const MAP_HEIGHT: f32 = PANELS_WIDTH * 9. / 16.;
+/// Room around the panels on the map, where margins are written.
+const MAP_INSET: f32 = 16.;
+/// Panels are drawn at fixed sizes, big enough to carry their size, not to scale.
+const MAP_SIDE_WIDTH: f32 = 94.;
+const MAP_CENTER_HEIGHT: f32 = 70.;
+const MAP_SPACING: f32 = 8.;
+
 pub struct SettingsView {
     state: Shared,
-    /// The panel whose settings show in the Panels section.
+    /// The panel whose size and margins show in the Panels column.
     panel: Place,
 }
 
@@ -51,7 +62,27 @@ impl Render for SettingsView {
             (s.tools.clone(), s.panels.clone())
         };
         let state = &self.state;
-        let panel = &panels[self.panel.index()];
+        let quit = setting_row(
+            "Quit Sol",
+            "Closing this window keeps Sol running in the tray. Quitting stops the hotkeys and panels.",
+            div()
+                .id("quit")
+                .h(px(28.))
+                .px(px(14.))
+                .flex()
+                .items_center()
+                .rounded(px(6.))
+                .text_size(px(12.))
+                .bg(rgb(theme::CHROME))
+                .border_1()
+                .border_color(rgb(theme::BORDER))
+                .text_color(rgb(theme::ERROR))
+                .hover(|style| style.bg(rgb(theme::RAISED)))
+                .on_click(send(state, Command::Quit))
+                .child("Quit")
+                .into_any_element(),
+            false,
+        );
         div()
             .id("settings-page")
             .size_full()
@@ -61,115 +92,194 @@ impl Render for SettingsView {
             .flex_col()
             .gap(px(16.))
             .child(div().text_size(px(18.)).font_weight(FontWeight::SEMIBOLD).child("Settings"))
-            .child(group(
-                "Tools",
-                Some("Off takes a tool out of its panel. Greyed-out places are ones the tool doesn't allow."),
-                tools.iter().map(|t| tool_row(state, t)).collect(),
-            ))
-            .child(group(
-                "Panels",
-                Some("Pick a panel on the screen to change it. Dimmed: turned off."),
-                vec![
-                    div()
-                        .p(px(12.))
-                        .flex()
-                        .gap(px(20.))
-                        .items_start()
-                        .child(self.panel_map(&panels, cx))
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .max_w(px(560.))
-                                .flex()
-                                .flex_col()
-                                .child(
-                                    div()
-                                        .pb(px(4.))
-                                        .text_size(px(13.))
-                                        .font_weight(FontWeight::SEMIBOLD)
-                                        .child(panel.place.label_title()),
-                                )
-                                .child(
-                                    div()
-                                        .flex()
-                                        .flex_col()
-                                        .rounded(px(8.))
-                                        .border_1()
-                                        .border_color(rgb(theme::BORDER))
-                                        .children(panel_rows(state, panel)),
-                                ),
-                        )
-                        .into_any_element(),
-                ],
-            ))
-            .child(group(
-                "Sol",
-                None,
-                vec![setting_row(
-                    "Quit Sol",
-                    "Closing this window keeps Sol running in the tray. Quitting stops the hotkeys and panels.",
-                    div()
-                        .id("quit")
-                        .h(px(28.))
-                        .px(px(14.))
-                        .flex()
-                        .items_center()
-                        .rounded(px(6.))
-                        .text_size(px(12.))
-                        .bg(rgb(theme::CHROME))
-                        .border_1()
-                        .border_color(rgb(theme::BORDER))
-                        .text_color(rgb(theme::ERROR))
-                        .hover(|style| style.bg(rgb(theme::RAISED)))
-                        .on_click(send(state, Command::Quit))
-                        .child("Quit")
-                        .into_any_element(),
-                    false,
-                )],
-            ))
+            .child(
+                div()
+                    .flex()
+                    .gap(px(24.))
+                    .items_start()
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .flex()
+                            .flex_col()
+                            .gap(px(16.))
+                            .child(group(
+                                "Tools",
+                                Some("Off takes a tool out of its panel. Greyed-out places are ones the tool doesn't allow."),
+                                tools.iter().map(|t| tool_row(state, t)).collect(),
+                            ))
+                            .child(group("Sol", None, vec![quit])),
+                    )
+                    .child(self.panels_column(&panels, cx)),
+            )
     }
 }
 
 impl SettingsView {
-    /// The screen as a square with a button on each edge where a panel sits:
-    /// side panels full height, center panels short and centered.
-    fn panel_map(&self, panels: &[Panel], cx: &mut Context<Self>) -> impl IntoElement {
-        const SIZE: f32 = 120.;
-        const INSET: f32 = 6.;
-        const THICK: f32 = 18.;
+    fn panels_column(&self, panels: &[Panel], cx: &mut Context<Self>) -> impl IntoElement {
+        let panel = &panels[self.panel.index()];
         div()
+            .w(px(PANELS_WIDTH))
+            .flex_none()
+            .flex()
+            .flex_col()
+            .gap(px(10.))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(2.))
+                    .child(div().text_size(px(13.)).font_weight(FontWeight::SEMIBOLD).child("Panels"))
+                    .child(
+                        div()
+                            .text_size(px(12.))
+                            .text_color(rgb(theme::MUTED))
+                            .child("Pick a panel on the map or in the list to size it. Hotkeys are set in settings.json."),
+                    ),
+            )
+            .child(self.panel_map(panels, cx))
+            .child(panel_editor(&self.state, panel))
+            .child(self.panel_list(panels, cx))
+    }
+
+    /// The screen, with each panel showing its size, and each margin written
+    /// in the gap it makes. Not to scale: panels keep fixed sizes, so every
+    /// number has room whatever its value.
+    fn panel_map(&self, panels: &[Panel], cx: &mut Context<Self>) -> impl IntoElement {
+        let (w, h, inset, side, center, spacing) =
+            (PANELS_WIDTH, MAP_HEIGHT, MAP_INSET, MAP_SIDE_WIDTH, MAP_CENTER_HEIGHT, MAP_SPACING);
+        let center_left = inset + side + spacing;
+        let center_width = w - 2. * center_left;
+        // (left, top, width, height) of each panel.
+        let rect = |place: Place| match place {
+            Place::Left => (inset, inset, side, h - 2. * inset),
+            Place::Right => (w - inset - side, inset, side, h - 2. * inset),
+            Place::Top => (center_left, inset, center_width, center),
+            Place::Bottom => (center_left, h - inset - center, center_width, center),
+        };
+        let label = |text: String, (left, top, width, height): (f32, f32, f32, f32)| {
+            div()
+                .absolute()
+                .left(px(left))
+                .top(px(top))
+                .w(px(width))
+                .h(px(height))
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_size(px(10.))
+                .text_color(rgb(theme::DIM))
+                .child(text)
+        };
+
+        let mut map = div()
             .relative()
             .flex_none()
-            .size(px(SIZE))
+            .w(px(w))
+            .h(px(h))
             .rounded(px(8.))
             .border_1()
             .border_color(rgb(theme::BORDER))
-            .bg(rgb(theme::BACKGROUND))
-            .children(Place::ALL.map(|place| {
-                let on = place == self.panel;
-                let enabled = panels[place.index()].enabled;
-                let button = div()
+            .bg(rgb(0xfafafa));
+        for p in panels {
+            let place = p.place;
+            let (left, top, width, height) = rect(place);
+            let on = place == self.panel;
+            let size = if place.is_side() {
+                format!("{} × full", p.width)
+            } else {
+                format!("{} × {}", p.width, p.height)
+            };
+            map = map.child(
+                div()
                     .id(SharedString::from(format!("panel-map-{}", place.as_str())))
                     .absolute()
-                    .rounded(px(4.))
+                    .left(px(left))
+                    .top(px(top))
+                    .w(px(width))
+                    .h(px(height))
+                    .rounded(px(5.))
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .justify_center()
+                    .text_size(px(12.))
                     .bg(rgb(if on { theme::SOLID } else { theme::RAISED }))
-                    .when(!enabled, |el| el.opacity(0.4))
+                    .text_color(rgb(if on { theme::SOLID_FOREGROUND } else { theme::MUTED }))
+                    .when(!p.enabled, |el| el.opacity(0.4))
                     .when(!on, |el| el.hover(|style| style.bg(rgb(theme::BORDER))))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.panel = place;
                         cx.notify();
-                    }));
-                let edge = px(INSET);
-                // Center panels stop short of the side panels.
-                let span = px(INSET + THICK + 6.);
-                match place {
-                    Place::Left => button.left(edge).top(edge).bottom(edge).w(px(THICK)),
-                    Place::Right => button.right(edge).top(edge).bottom(edge).w(px(THICK)),
-                    Place::Top => button.top(edge).left(span).right(span).h(px(THICK)),
-                    Place::Bottom => button.bottom(edge).left(span).right(span).h(px(THICK)),
-                }
-            }))
+                    }))
+                    .child(div().font_weight(FontWeight::SEMIBOLD).child(size))
+                    .when(!p.enabled, |el| el.child(div().text_size(px(11.)).child("off"))),
+            );
+            // Margins, in the gaps around the panel, zero included. A side
+            // panel's top and bottom margin is one setting, shown on both ends.
+            let top = (left, 0., width, inset);
+            let bottom = (left, h - inset, width, inset);
+            let ends: &[_] = match place {
+                Place::Left | Place::Right => &[top, bottom],
+                Place::Top => &[top],
+                Place::Bottom => &[bottom],
+            };
+            for &at in ends {
+                map = map.child(label(format!("{}", p.margin_y), at));
+            }
+            if place.is_side() {
+                let x = if place == Place::Left { 0. } else { w - inset };
+                map = map.child(label(format!("{}", p.margin_x), (x, inset, inset, h - 2. * inset)));
+            }
+        }
+        map
+    }
+
+    /// Every panel's switch and hotkey, so all of them show at once. A row
+    /// also picks the panel, like the map.
+    fn panel_list(&self, panels: &[Panel], cx: &mut Context<Self>) -> impl IntoElement {
+        let state = &self.state;
+        div().flex().flex_col().rounded(px(8.)).border_1().border_color(rgb(theme::BORDER)).children(
+            panels.iter().map(|p| {
+                let place = p.place;
+                let hotkey = match (&p.hotkey, &p.hotkey_error) {
+                    (Some(chord), _) => div()
+                        .px(px(5.))
+                        .rounded(px(4.))
+                        .border_1()
+                        .border_color(rgb(theme::BORDER))
+                        .bg(rgb(theme::CHROME))
+                        .font_family("Consolas")
+                        .text_size(px(11.))
+                        .child(SharedString::from(chord.clone())),
+                    (None, error) => div().text_size(px(11.)).text_color(rgb(theme::ERROR)).truncate().child(
+                        SharedString::from(format!("No hotkey: {}", error.as_deref().unwrap_or("not registered"))),
+                    ),
+                };
+                div()
+                    .id(SharedString::from(format!("panel-row-{}", place.as_str())))
+                    .px(px(12.))
+                    .py(px(7.))
+                    .flex()
+                    .gap(px(10.))
+                    .items_center()
+                    .when(place != Place::Bottom, |el| el.border_b_1().border_color(rgb(theme::BORDER)))
+                    .when(place == self.panel, |el| el.bg(rgba(theme::SELECTED)))
+                    .hover(|style| style.bg(rgba(theme::HOVER)))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.panel = place;
+                        cx.notify();
+                    }))
+                    .child(div().flex_1().min_w_0().text_size(px(13.)).child(place.label_title()))
+                    .child(hotkey)
+                    .child(toggle(
+                        format!("panel-{}", place.as_str()),
+                        p.enabled,
+                        send(state, Command::SetPanel(place, !p.enabled)),
+                    ))
+            }),
+        )
     }
 }
 
@@ -193,105 +303,99 @@ fn tool_row(state: &Shared, t: &ToolInfo) -> AnyElement {
     setting_row(&t.name, detail, control, false)
 }
 
-/// Enabled and hotkey, size, margins. A side panel is full height, sized by
-/// width; a center panel is sized by width and height, and centered.
-fn panel_rows(state: &Shared, p: &Panel) -> Vec<AnyElement> {
+/// The picked panel's size and margins, as labelled steppers in one box. A
+/// side panel is full height, sized by width; a center panel is sized by
+/// width and height, and centered.
+fn panel_editor(state: &Shared, p: &Panel) -> impl IntoElement {
     let place = p.place;
-    let side = place.is_side();
+    let limits = place.limits();
     let (width, height, margin_x, margin_y) = (p.width, p.height, p.margin_x, p.margin_y);
-    let hotkey = match (&p.hotkey, &p.hotkey_error) {
-        (Some(chord), _) => format!("{chord} shows and hides it. Off: the hotkey does nothing."),
-        (None, error) => format!(
-            "No hotkey: {}. Set \"hotkey\" for this panel in settings.json and restart Sol.",
-            error.as_deref().unwrap_or("not registered")
-        ),
-    };
     let size = move |w: f32, h: f32| Command::SetSize { place, width: w, height: h };
     let margins = move |x: f32, y: f32| Command::SetMargins { place, margin_x: x, margin_y: y };
-
-    let mut rows = vec![
-        setting_row(
-            "Enabled",
-            &hotkey,
-            toggle(format!("panel-{}", place.as_str()), p.enabled, send(state, Command::SetPanel(place, !p.enabled))),
-            p.hotkey.is_none(),
-        ),
-        setting_row(
-            "Width",
-            if side {
-                if place == Place::Left {
-                    "Also drag the panel's right edge (px)."
-                } else {
-                    "Also drag the panel's left edge (px)."
-                }
-            } else {
-                "Also drag the panel's left or right edge (px)."
-            },
-            stepper(
-                state,
-                format!("{}-width", place.as_str()),
-                width,
-                Steps { min: 240., max: 1600., step: 20., reset: if side { 380. } else { 420. } },
-                Rc::new(move |w| size(w, height)),
-            ),
-            false,
-        ),
-    ];
-    if !side {
-        rows.push(setting_row(
-            "Height",
-            if place == Place::Top {
-                "Also drag the panel's bottom edge (px)."
-            } else {
-                "Also drag the panel's top edge (px)."
-            },
-            stepper(
-                state,
-                format!("{}-height", place.as_str()),
-                height,
-                Steps { min: 120., max: 1000., step: 20., reset: 220. },
-                Rc::new(move |h| size(width, h)),
-            ),
-            false,
-        ));
-    }
-    let (y_name, y_detail) = match place {
-        Place::Left | Place::Right => ("Margin top & bottom", "Gap to the top and bottom of the work area (px)."),
-        Place::Top => ("Margin top", "Gap to the top of the work area (px)."),
-        Place::Bottom => ("Margin bottom", "Gap to the bottom of the work area (px)."),
+    let field = |name: &'static str, control: AnyElement| {
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(4.))
+            .child(div().text_size(px(11.)).text_color(rgb(theme::MUTED)).child(name))
+            .child(control)
     };
-    rows.push(setting_row(
-        y_name,
-        y_detail,
+    let id = |what: &str| format!("{}-{what}", place.as_str());
+
+    let mut fields = vec![field(
+        "Width",
         stepper(
             state,
-            format!("{}-margin-y", place.as_str()),
-            margin_y,
-            Steps::MARGIN,
-            Rc::new(move |y| margins(margin_x, y)),
+            id("width"),
+            width,
+            Steps { min: limits.width.0, max: limits.width.1, step: 20., reset: limits.default_width },
+            Rc::new(move |w| size(w, height)),
         ),
-        false,
-    ));
-    if side {
-        let (x_name, x_detail) = if place == Place::Left {
-            ("Margin left", "Gap to the left edge of the screen (px).")
-        } else {
-            ("Margin right", "Gap to the right edge of the screen (px).")
-        };
-        rows.push(setting_row(
-            x_name,
-            x_detail,
+    )];
+    if let Some((min, max)) = limits.height {
+        fields.push(field(
+            "Height",
             stepper(
                 state,
-                format!("{}-margin-x", place.as_str()),
-                margin_x,
-                Steps::MARGIN,
-                Rc::new(move |x| margins(x, margin_y)),
+                id("height"),
+                height,
+                Steps { min, max, step: 20., reset: limits.default_height },
+                Rc::new(move |h| size(width, h)),
             ),
-            false,
         ));
     }
-    rows
+    let y_name = match place {
+        Place::Left | Place::Right => "Margin top & bottom",
+        Place::Top => "Margin top",
+        Place::Bottom => "Margin bottom",
+    };
+    let y_step = if limits.margin_y > 32. { 8. } else { 4. };
+    fields.push(field(
+        y_name,
+        stepper(
+            state,
+            id("margin-y"),
+            margin_y,
+            Steps { min: 0., max: limits.margin_y, step: y_step, reset: 0. },
+            Rc::new(move |y| margins(margin_x, y)),
+        ),
+    ));
+    if place.is_side() {
+        fields.push(field(
+            if place == Place::Left { "Margin left" } else { "Margin right" },
+            stepper(
+                state,
+                id("margin-x"),
+                margin_x,
+                Steps { min: 0., max: limits.margin_x, step: 4., reset: 0. },
+                Rc::new(move |x| margins(x, margin_y)),
+            ),
+        ));
+    }
+
+    let range = match limits.height {
+        Some((min, max)) => {
+            format!("{}–{} × {}–{}; also drag its edges", limits.width.0, limits.width.1, min, max)
+        }
+        None => format!("{}–{} wide; also drag its inner edge", limits.width.0, limits.width.1),
+    };
+    div()
+        .p(px(12.))
+        .flex()
+        .flex_col()
+        .gap(px(10.))
+        .rounded(px(8.))
+        .border_1()
+        .border_color(rgb(theme::BORDER))
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(2.))
+                .child(div().text_size(px(13.)).font_weight(FontWeight::SEMIBOLD).child(place.label_title()))
+                .child(div().text_size(px(11.)).text_color(rgb(theme::DIM)).child(range)),
+        )
+        .child(div().flex().flex_wrap().gap_x(px(20.)).gap_y(px(10.)).children(fields))
 }
 
 fn group(title: &'static str, hint: Option<&'static str>, rows: Vec<AnyElement>) -> impl IntoElement {
@@ -356,10 +460,6 @@ struct Steps {
     max: f32,
     step: f32,
     reset: f32,
-}
-
-impl Steps {
-    const MARGIN: Steps = Steps { min: 0., max: 400., step: 8., reset: 0. };
 }
 
 /// −/+ buttons around a number, and a reset button.

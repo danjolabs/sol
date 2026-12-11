@@ -9,7 +9,7 @@ use gpui_kit::{
     SharedString, StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _, px, rgb,
 };
 
-use super::{Command, MAX_HEIGHT, MAX_WIDTH, MIN_HEIGHT, MIN_WIDTH, Place, Shared};
+use super::{Command, Place, Shared};
 use crate::{tools::ToolView, win};
 
 /// Grab area of a resize handle, logical px.
@@ -100,8 +100,7 @@ impl PanelRoot {
         };
         let mut s = self.state.borrow_mut();
         let panel = s.panel_mut(self.place);
-        panel.width = width.round().clamp(MIN_WIDTH, MAX_WIDTH);
-        panel.height = height.round().clamp(MIN_HEIGHT, MAX_HEIGHT);
+        panel.set_size(width, height);
         panel.apply_dock();
     }
 
