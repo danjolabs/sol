@@ -5,7 +5,7 @@
 use std::rc::Rc;
 
 use gpui_kit::{
-    AnyElement, App, ClickEvent, Context, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _,
+    AnyElement, AnyView, App, AppContext as _, ClickEvent, Context, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _,
     Render, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _,
     px, rgb, rgba,
 };
@@ -152,13 +152,13 @@ impl SettingsView {
         let hidden = self.state.borrow().hide_from_capture;
         let capture = setting_row(
             "Hide from screen capture",
-            "Screen sharing in calls, recorders and screenshots show what is behind Sol's panels and tool windows.",
+            Some("Screen sharing in calls, recorders and screenshots show what is behind Sol's panels and tool windows."),
             toggle("hide-from-capture".into(), hidden, send(state, Command::SetHideFromCapture(!hidden))),
             false,
         );
         let quit = setting_row(
             "Quit Sol",
-            "Closing this window keeps Sol running in the tray. Quitting stops the hotkeys and panels.",
+            Some("Closing this window keeps Sol running in the tray. Quitting stops the hotkeys and panels."),
             div()
                 .id("quit")
                 .h(px(28.))
@@ -180,6 +180,7 @@ impl SettingsView {
         section(
             "General",
             "Applies to all of Sol.",
+            None,
             vec![group(None, None, vec![capture, quit]).into_any_element()],
         )
     }
@@ -189,8 +190,9 @@ impl SettingsView {
         let panel = &panels[self.panel.index()];
         section(
             "Panels",
-            "Docked to the screen edges, for popup tools. Pick a panel on the map or in the list. \
-             Hotkeys are set in settings.json.",
+            "Docked to the screen edges, for popup tools. Pick a panel on the map or in the list; \
+             drag a panel's inner edge to resize it. Hotkeys are set in settings.json.",
+            None,
             vec![
                 self.panel_map(&panels, cx).into_any_element(),
                 panel_editor(&self.state, panel).into_any_element(),
@@ -201,11 +203,12 @@ impl SettingsView {
     }
 
     fn tool_section(&self, tool: &ToolInfo) -> impl IntoElement {
+        let id = &tool.id;
         section(
             &tool.name,
-            "Off takes it out of its panel or hides its window. Greyed-out places are ones it doesn't allow. \
-             Window type and hotkey are set in settings.json and applied on restart.",
-            vec![group(None, None, vec![tool_row(&self.state, tool)]).into_any_element()],
+            "Off takes it out of its panel or hides its window.",
+            Some(toggle(format!("tool-{id}"), tool.enabled, send(&self.state, Command::SetTool(id.clone(), !tool.enabled)))),
+            vec![group(Some("In Sol"), None, tool_rows(&self.state, tool)).into_any_element()],
         )
     }
 
@@ -301,10 +304,9 @@ impl SettingsView {
         map
     }
 
-    /// Every panel's switch and hotkey, so all of them show at once. A row
-    /// also picks the panel, like the map.
+    /// Every panel's hotkey, so all of them show at once. A row also picks the
+    /// panel, like the map.
     fn panel_list(&self, panels: &[Panel], cx: &mut Context<Self>) -> impl IntoElement {
-        let state = &self.state;
         div().flex().flex_col().rounded(px(8.)).border_1().border_color(rgb(theme::BORDER)).children(
             panels.iter().map(|p| {
                 let place = p.place;
@@ -338,82 +340,91 @@ impl SettingsView {
                     }))
                     .child(div().flex_1().min_w_0().text_size(px(13.)).child(place.label_title()))
                     .child(hotkey)
-                    .child(toggle(
-                        format!("panel-{}", place.as_str()),
-                        p.enabled,
-                        send(state, Command::SetPanel(place, !p.enabled)),
-                    ))
             }),
         )
     }
 }
 
-fn tool_row(state: &Shared, t: &ToolInfo) -> AnyElement {
-    let kind = match t.kind {
-        Kind::Popup => "In a panel",
-        Kind::Normal => "Own window, opening at the place picked",
+/// A tool's settings that belong to Sol: how and where it shows, and its hotkey.
+fn tool_rows(state: &Shared, t: &ToolInfo) -> Vec<AnyElement> {
+    let id = &t.id;
+    let window_type = match t.kind {
+        Kind::Popup => "Panel",
+        Kind::Normal => "Own window",
     };
-    let focus = if t.takes_focus { "takes the keyboard" } else { "leaves the keyboard to the app underneath" };
-    let hotkey = match (&t.hotkey, &t.hotkey_error) {
-        (Some(chord), _) => format!("; {chord}"),
-        (None, Some(error)) => format!("; no hotkey: {error}"),
-        (None, None) => String::new(),
-    };
-    let detail = format!("{kind}; {focus}{hotkey}");
     let places = div().flex().gap(px(4.)).children(Place::ALL.map(|place| {
-        let id = format!("place-{}-{}", t.id, place.as_str());
+        let key = format!("place-{id}-{}", place.as_str());
         if t.places.contains(&place) {
-            segment(id, place.short_label(), t.place == place, send(state, Command::SetToolPlace(t.id.clone(), place)))
+            segment(key, place.short_label(), t.place == place, send(state, Command::SetToolPlace(id.clone(), place)))
         } else {
-            disabled_segment(id, place.short_label())
+            disabled_segment(key, place.short_label())
         }
     }));
-    let control = div()
-        .flex()
-        .gap(px(12.))
-        .items_center()
-        .child(places)
-        .child(segment(
-            format!("focus-{}", t.id),
-            "Focus",
-            t.takes_focus,
-            send(state, Command::SetToolFocus(t.id.clone(), !t.takes_focus)),
-        ))
-        .child(toggle(format!("tool-{}", t.id), t.enabled, send(state, Command::SetTool(t.id.clone(), !t.enabled))))
-        .into_any_element();
-    setting_row(&t.name, &detail, control, t.hotkey_error.is_some())
+    let place_detail = match t.kind {
+        Kind::Popup => "The panel it shows in.",
+        Kind::Normal => "Where its own window first opens.",
+    };
+    let (hotkey, hotkey_detail, hotkey_failed) = match (&t.hotkey, &t.hotkey_error) {
+        (Some(chord), _) => (chord.clone(), "Shows and hides it. Set in settings.json, applied on restart.".into(), false),
+        (None, Some(error)) => ("None".into(), format!("Not registered: {error}"), true),
+        (None, None) => ("None".into(), "Shows and hides it. Set in settings.json, applied on restart.".into(), false),
+    };
+    vec![
+        setting_row(
+            "Window type",
+            Some("In a panel with other tools, or a window of its own. Set in settings.json, applied on restart."),
+            value_text(window_type.into()),
+            false,
+        ),
+        setting_row("Place", Some(place_detail), places.into_any_element(), false),
+        setting_row(
+            "Takes the keyboard",
+            Some("When it shows. Off: the app underneath keeps it until you click in."),
+            toggle(format!("focus-{id}"), t.takes_focus, send(state, Command::SetToolFocus(id.clone(), !t.takes_focus))),
+            false,
+        ),
+        setting_row("Hotkey", Some(&hotkey_detail), value_text(hotkey), hotkey_failed),
+    ]
 }
 
-/// The picked panel's size and margins.
+/// A read-only value on the right of a row.
+fn value_text(text: String) -> AnyElement {
+    div().text_size(px(12.)).text_color(rgb(theme::MUTED)).child(SharedString::from(text)).into_any_element()
+}
+
+/// The picked panel's size and margins, one row each.
 fn panel_editor(state: &Shared, p: &Panel) -> impl IntoElement {
     let place = p.place;
     let limits = place.limits();
     let (width, height, margin_x, margin_y) = (p.width, p.height, p.margin_x, p.margin_y);
     let size = move |w: f32, h: f32| Command::SetSize { place, width: w, height: h };
     let margins = move |x: f32, y: f32| Command::SetMargins { place, margin_x: x, margin_y: y };
-    let field = |name: &'static str, control: AnyElement| {
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(4.))
-            .child(div().text_size(px(11.)).text_color(rgb(theme::MUTED)).child(name))
-            .child(control)
-    };
     let id = |what: &str| format!("{}-{what}", place.as_str());
 
-    let mut fields = vec![field(
-        "Width",
-        stepper(
-            state,
-            id("width"),
-            width,
-            Steps { min: limits.width.0, max: limits.width.1, step: 20., reset: limits.default_width },
-            Rc::new(move |w| size(w, height)),
+    let mut rows = vec![
+        setting_row(
+            "On",
+            Some("Off: its hotkey does nothing and it stays hidden."),
+            toggle(format!("panel-on-{}", place.as_str()), p.enabled, send(state, Command::SetPanel(place, !p.enabled))),
+            false,
         ),
-    )];
+        setting_row(
+            "Width",
+            None,
+            stepper(
+                state,
+                id("width"),
+                width,
+                Steps { min: limits.width.0, max: limits.width.1, step: 20., reset: limits.default_width },
+                Rc::new(move |w| size(w, height)),
+            ),
+            false,
+        ),
+    ];
     if let Some((min, max)) = limits.height {
-        fields.push(field(
+        rows.push(setting_row(
             "Height",
+            None,
             stepper(
                 state,
                 id("height"),
@@ -421,6 +432,7 @@ fn panel_editor(state: &Shared, p: &Panel) -> impl IntoElement {
                 Steps { min, max, step: 20., reset: limits.default_height },
                 Rc::new(move |h| size(width, h)),
             ),
+            false,
         ));
     }
     let y_name = match place {
@@ -429,8 +441,9 @@ fn panel_editor(state: &Shared, p: &Panel) -> impl IntoElement {
         Place::Bottom => "Margin bottom",
     };
     let y_step = if limits.margin_y > 32. { 8. } else { 4. };
-    fields.push(field(
+    rows.push(setting_row(
         y_name,
+        None,
         stepper(
             state,
             id("margin-y"),
@@ -438,10 +451,12 @@ fn panel_editor(state: &Shared, p: &Panel) -> impl IntoElement {
             Steps { min: 0., max: limits.margin_y, step: y_step, reset: 0. },
             Rc::new(move |y| margins(margin_x, y)),
         ),
+        false,
     ));
     if place.is_side() {
-        fields.push(field(
+        rows.push(setting_row(
             if place == Place::Left { "Margin left" } else { "Margin right" },
+            None,
             stepper(
                 state,
                 id("margin-x"),
@@ -449,36 +464,15 @@ fn panel_editor(state: &Shared, p: &Panel) -> impl IntoElement {
                 Steps { min: 0., max: limits.margin_x, step: 4., reset: 0. },
                 Rc::new(move |x| margins(x, margin_y)),
             ),
+            false,
         ));
     }
-
-    let range = match limits.height {
-        Some((min, max)) => {
-            format!("{}–{} × {}–{}; also drag its edges", limits.width.0, limits.width.1, min, max)
-        }
-        None => format!("{}–{} wide; also drag its inner edge", limits.width.0, limits.width.1),
-    };
-    div()
-        .p(px(12.))
-        .flex()
-        .flex_col()
-        .gap(px(10.))
-        .rounded(px(8.))
-        .border_1()
-        .border_color(rgb(theme::BORDER))
-        .child(
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(2.))
-                .child(div().text_size(px(13.)).font_weight(FontWeight::SEMIBOLD).child(place.label_title()))
-                .child(div().text_size(px(11.)).text_color(rgb(theme::DIM)).child(range)),
-        )
-        .child(div().flex().flex_wrap().gap_x(px(20.)).gap_y(px(10.)).children(fields))
+    group(None, None, rows)
 }
 
-/// A section's heading, its one-line description, then its parts.
-fn section(title: &str, description: &str, parts: Vec<AnyElement>) -> gpui_kit::Div {
+/// A section's heading and one-line description, with `control` beside them,
+/// then its parts.
+fn section(title: &str, description: &str, control: Option<AnyElement>, parts: Vec<AnyElement>) -> gpui_kit::Div {
     div()
         .max_w(px(720.))
         .flex()
@@ -487,20 +481,28 @@ fn section(title: &str, description: &str, parts: Vec<AnyElement>) -> gpui_kit::
         .child(
             div()
                 .flex()
-                .flex_col()
-                .gap(px(4.))
+                .items_start()
+                .justify_between()
+                .gap(px(16.))
                 .child(
                     div()
-                        .text_size(px(20.))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .child(SharedString::from(title.to_string())),
+                        .flex()
+                        .flex_col()
+                        .gap(px(4.))
+                        .child(
+                            div()
+                                .text_size(px(20.))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .child(SharedString::from(title.to_string())),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(13.))
+                                .text_color(rgb(theme::MUTED))
+                                .child(SharedString::from(description.to_string())),
+                        ),
                 )
-                .child(
-                    div()
-                        .text_size(px(13.))
-                        .text_color(rgb(theme::MUTED))
-                        .child(SharedString::from(description.to_string())),
-                ),
+                .children(control),
         )
         .children(parts)
 }
@@ -517,7 +519,7 @@ fn group(title: Option<&'static str>, hint: Option<&'static str>, rows: Vec<AnyE
         .child(div().flex().flex_col().rounded(px(8.)).border_1().border_color(rgb(theme::BORDER)).children(rows))
 }
 
-fn setting_row(name: &str, detail: &str, control: AnyElement, warn: bool) -> AnyElement {
+fn setting_row(name: &str, detail: Option<&str>, control: AnyElement, warn: bool) -> AnyElement {
     div()
         .px(px(12.))
         .py(px(10.))
@@ -534,12 +536,14 @@ fn setting_row(name: &str, detail: &str, control: AnyElement, warn: bool) -> Any
                 .flex()
                 .flex_col()
                 .child(div().text_size(px(13.)).child(SharedString::from(name.to_string())))
-                .child(
-                    div()
-                        .text_size(px(11.))
-                        .text_color(rgb(if warn { theme::ERROR } else { theme::MUTED }))
-                        .child(SharedString::from(detail.to_string())),
-                ),
+                .when_some(detail, |el, detail| {
+                    el.child(
+                        div()
+                            .text_size(px(11.))
+                            .text_color(rgb(if warn { theme::ERROR } else { theme::MUTED }))
+                            .child(SharedString::from(detail.to_string())),
+                    )
+                }),
         )
         .child(control)
         .into_any_element()
@@ -566,38 +570,84 @@ struct Steps {
     min: f32,
     max: f32,
     step: f32,
+    /// The default, which the reset button goes back to.
     reset: f32,
 }
 
-/// −/+ buttons around a number, and a reset button.
+/// −/+ around a number, then reset. Every part keeps its size whatever the
+/// value, so nothing moves; a part that would do nothing is greyed out. The
+/// range and the default show only on hover.
 fn stepper(state: &Shared, id: String, value: f32, steps: Steps, command: Rc<dyn Fn(f32) -> Command>) -> AnyElement {
-    let button = |key: &str, glyph: &'static str, to: f32| {
+    let button = |key: &str, glyph: &'static str, icon: bool, to: f32, enabled: bool| {
         let to = to.clamp(steps.min, steps.max);
         div()
             .id(SharedString::from(format!("{id}-{key}")))
             .w(px(26.))
             .h(px(26.))
             .flex()
+            .flex_none()
             .items_center()
             .justify_center()
             .rounded(px(6.))
-            .text_size(px(14.))
-            .bg(rgb(theme::CHROME))
-            .border_1()
-            .border_color(rgb(theme::BORDER))
-            .hover(|style| style.bg(rgb(theme::RAISED)))
-            .on_click(send(state, command(to)))
+            .text_size(px(if icon { 12. } else { 14. }))
+            .when(icon, |el| el.font_family("Segoe Fluent Icons"))
+            .map(|el| {
+                if enabled {
+                    el.bg(rgb(theme::CHROME))
+                        .border_1()
+                        .border_color(rgb(theme::BORDER))
+                        .hover(|style| style.bg(rgb(theme::RAISED)))
+                        .on_click(send(state, command(to)))
+                } else {
+                    el.text_color(rgb(theme::BORDER)).border_1().border_color(rgb(theme::BORDER))
+                }
+            })
             .child(glyph)
     };
+    let range = format!("{}–{}", steps.min, steps.max);
+    let reset = format!("Reset to {}", steps.reset);
     div()
         .flex()
+        .flex_none()
         .gap(px(4.))
         .items_center()
-        .child(button("minus", "−", value - steps.step))
-        .child(div().w(px(40.)).text_size(px(12.)).text_center().child(format!("{}", value.round())))
-        .child(button("plus", "+", value + steps.step))
-        .child(button("reset", if steps.reset == 0. { "0" } else { "↺" }, steps.reset))
+        .child(
+            div()
+                .id(SharedString::from(format!("{id}-value")))
+                .flex()
+                .gap(px(4.))
+                .items_center()
+                .tooltip(tip(range))
+                .child(button("minus", "−", false, value - steps.step, value > steps.min))
+                .child(div().w(px(48.)).text_size(px(12.)).text_center().child(format!("{}", value.round())))
+                .child(button("plus", "+", false, value + steps.step, value < steps.max)),
+        )
+        .child(
+            // Segoe Fluent Icons: Undo.
+            button("reset", "\u{E7A7}", true, steps.reset, value != steps.reset).tooltip(tip(reset)),
+        )
         .into_any_element()
+}
+
+/// A hover tooltip with one line of text.
+fn tip(text: String) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
+    let text = SharedString::from(text);
+    move |_, cx| cx.new(|_| Tip(text.clone())).into()
+}
+
+struct Tip(SharedString);
+
+impl Render for Tip {
+    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .px(px(8.))
+            .py(px(4.))
+            .rounded(px(6.))
+            .bg(rgb(theme::SOLID))
+            .text_color(rgb(theme::SOLID_FOREGROUND))
+            .text_size(px(11.))
+            .child(self.0.clone())
+    }
 }
 
 fn segment(
