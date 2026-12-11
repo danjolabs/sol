@@ -1,5 +1,6 @@
-//! The Settings page: tools on the left, panels on the right. Every change is
-//! a `Command` for the host, which applies and saves it.
+//! The Settings page: a list of sections (General, Panels, one per tool) and
+//! the picked section. Every change is a `Command` for the host, which applies
+//! and saves it.
 
 use std::rc::Rc;
 
@@ -21,9 +22,18 @@ const MAP_SIDE_WIDTH: f32 = 94.;
 const MAP_CENTER_HEIGHT: f32 = 70.;
 const MAP_SPACING: f32 = 8.;
 
+#[derive(Clone, PartialEq, Eq)]
+enum Section {
+    General,
+    Panels,
+    /// A tool's page, by id.
+    Tool(String),
+}
+
 pub struct SettingsView {
     state: Shared,
-    /// The panel whose size and margins show in the Panels column.
+    section: Section,
+    /// The panel whose size and margins show in the Panels section.
     panel: Place,
 }
 
@@ -40,7 +50,7 @@ impl SettingsView {
             }
         })
         .detach();
-        Self { state, panel: Place::Left }
+        Self { state, section: Section::General, panel: Place::Left }
     }
 }
 
@@ -52,10 +62,92 @@ fn send(state: &Shared, command: Command) -> impl Fn(&ClickEvent, &mut Window, &
 
 impl Render for SettingsView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let (tools, panels) = {
-            let s = self.state.borrow();
-            (s.tools.clone(), s.panels.clone())
+        let tools = self.state.borrow().tools.clone();
+        if let Section::Tool(id) = &self.section
+            && !tools.iter().any(|t| &t.id == id)
+        {
+            self.section = Section::General;
+        }
+        let page = match self.section.clone() {
+            Section::General => self.general().into_any_element(),
+            Section::Panels => self.panels_section(cx).into_any_element(),
+            Section::Tool(id) => match tools.iter().find(|t| t.id == id) {
+                Some(tool) => self.tool_section(tool).into_any_element(),
+                None => div().into_any_element(),
+            },
         };
+        div()
+            .size_full()
+            .flex()
+            .child(self.section_list(&tools, cx))
+            .child(
+                div()
+                    .id("settings-section")
+                    .flex_1()
+                    .min_w_0()
+                    .h_full()
+                    .overflow_y_scroll()
+                    .px(px(32.))
+                    .py(px(24.))
+                    .child(page),
+            )
+    }
+}
+
+impl SettingsView {
+    fn section_list(&self, tools: &[ToolInfo], cx: &mut Context<Self>) -> impl IntoElement {
+        let item = |section: Section, label: String, cx: &mut Context<Self>| {
+            let on = self.section == section;
+            let id = match &section {
+                Section::General => "section-general".to_string(),
+                Section::Panels => "section-panels".to_string(),
+                Section::Tool(id) => format!("section-tool-{id}"),
+            };
+            div()
+                .id(SharedString::from(id))
+                .px(px(8.))
+                .py(px(5.))
+                .rounded(px(5.))
+                .text_size(px(13.))
+                .truncate()
+                .map(|el| if on { el.bg(rgba(theme::SELECTED)) } else { el })
+                .text_color(rgb(if on { theme::FOREGROUND } else { theme::MUTED }))
+                .hover(|s| s.bg(rgba(theme::HOVER)).text_color(rgb(theme::FOREGROUND)))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.section = section.clone();
+                    cx.notify();
+                }))
+                .child(label)
+        };
+        div()
+            .id("settings-sections")
+            .w(px(190.))
+            .h_full()
+            .flex_none()
+            .overflow_y_scroll()
+            .flex()
+            .flex_col()
+            .gap(px(2.))
+            .px(px(8.))
+            .py(px(12.))
+            .border_r_1()
+            .border_color(rgb(theme::BORDER))
+            .child(item(Section::General, "General".into(), cx))
+            .child(item(Section::Panels, "Panels".into(), cx))
+            .child(
+                div()
+                    .px(px(8.))
+                    .pt(px(12.))
+                    .pb(px(4.))
+                    .text_size(px(11.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(rgb(theme::MUTED))
+                    .child("TOOLS"),
+            )
+            .children(tools.iter().map(|t| item(Section::Tool(t.id.clone()), t.name.clone(), cx)))
+    }
+
+    fn general(&self) -> impl IntoElement {
         let state = &self.state;
         let hidden = self.state.borrow().hide_from_capture;
         let capture = setting_row(
@@ -85,67 +177,36 @@ impl Render for SettingsView {
                 .into_any_element(),
             false,
         );
-        div()
-            .id("settings-page")
-            .size_full()
-            .overflow_y_scroll()
-            .p(px(20.))
-            .flex()
-            .flex_col()
-            .gap(px(16.))
-            .child(div().text_size(px(18.)).font_weight(FontWeight::SEMIBOLD).child("Settings"))
-            .child(
-                div()
-                    .flex()
-                    .gap(px(24.))
-                    .items_start()
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .flex()
-                            .flex_col()
-                            .gap(px(16.))
-                            .child(group(
-                                "Tools",
-                                Some(
-                                    "Off takes a tool out of its panel or hides its window. Greyed-out places are ones \
-                                     the tool doesn't allow. Kinds and hotkeys are set in settings.json and applied on restart.",
-                                ),
-                                tools.iter().map(|t| tool_row(state, t)).collect(),
-                            ))
-                            .child(group("Sol", None, vec![capture, quit])),
-                    )
-                    .child(self.panels_column(&panels, cx)),
-            )
+        section(
+            "General",
+            "Applies to all of Sol.",
+            vec![group(None, None, vec![capture, quit]).into_any_element()],
+        )
     }
-}
 
-impl SettingsView {
-    fn panels_column(&self, panels: &[Panel], cx: &mut Context<Self>) -> impl IntoElement {
+    fn panels_section(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let panels = self.state.borrow().panels.clone();
         let panel = &panels[self.panel.index()];
-        div()
-            .w(px(PANELS_WIDTH))
-            .flex_none()
-            .flex()
-            .flex_col()
-            .gap(px(10.))
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(2.))
-                    .child(div().text_size(px(13.)).font_weight(FontWeight::SEMIBOLD).child("Panels"))
-                    .child(
-                        div()
-                            .text_size(px(12.))
-                            .text_color(rgb(theme::MUTED))
-                            .child("Pick a panel on the map or in the list to size it. Hotkeys are set in settings.json."),
-                    ),
-            )
-            .child(self.panel_map(panels, cx))
-            .child(panel_editor(&self.state, panel))
-            .child(self.panel_list(panels, cx))
+        section(
+            "Panels",
+            "Docked to the screen edges, for popup tools. Pick a panel on the map or in the list. \
+             Hotkeys are set in settings.json.",
+            vec![
+                self.panel_map(&panels, cx).into_any_element(),
+                panel_editor(&self.state, panel).into_any_element(),
+                self.panel_list(&panels, cx).into_any_element(),
+            ],
+        )
+        .w(px(PANELS_WIDTH))
+    }
+
+    fn tool_section(&self, tool: &ToolInfo) -> impl IntoElement {
+        section(
+            &tool.name,
+            "Off takes it out of its panel or hides its window. Greyed-out places are ones it doesn't allow. \
+             Window type and hotkey are set in settings.json and applied on restart.",
+            vec![group(None, None, vec![tool_row(&self.state, tool)]).into_any_element()],
+        )
     }
 
     /// The screen, with each panel's size and each margin in the gap it makes.
@@ -416,12 +477,40 @@ fn panel_editor(state: &Shared, p: &Panel) -> impl IntoElement {
         .child(div().flex().flex_wrap().gap_x(px(20.)).gap_y(px(10.)).children(fields))
 }
 
-fn group(title: &'static str, hint: Option<&'static str>, rows: Vec<AnyElement>) -> impl IntoElement {
+/// A section's heading, its one-line description, then its parts.
+fn section(title: &str, description: &str, parts: Vec<AnyElement>) -> gpui_kit::Div {
+    div()
+        .max_w(px(720.))
+        .flex()
+        .flex_col()
+        .gap(px(16.))
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(4.))
+                .child(
+                    div()
+                        .text_size(px(20.))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(SharedString::from(title.to_string())),
+                )
+                .child(
+                    div()
+                        .text_size(px(13.))
+                        .text_color(rgb(theme::MUTED))
+                        .child(SharedString::from(description.to_string())),
+                ),
+        )
+        .children(parts)
+}
+
+fn group(title: Option<&'static str>, hint: Option<&'static str>, rows: Vec<AnyElement>) -> impl IntoElement {
     div()
         .flex()
         .flex_col()
         .gap(px(2.))
-        .child(div().text_size(px(13.)).font_weight(FontWeight::SEMIBOLD).child(title))
+        .when_some(title, |el, title| el.child(div().text_size(px(13.)).font_weight(FontWeight::SEMIBOLD).child(title)))
         .when_some(hint, |el, hint| {
             el.child(div().text_size(px(12.)).text_color(rgb(theme::MUTED)).pb(px(6.)).child(hint))
         })
