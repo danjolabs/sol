@@ -19,6 +19,19 @@ pub struct Hotkey {
     pub signal: Arc<Revision>,
 }
 
+/// A change to the registered hotkeys, run on the win thread (only the thread
+/// that registered a hotkey can unregister it).
+enum HotkeyRequest {
+    /// Registers the slot's first free chord of `candidates` in place of its
+    /// current one; with none free, keeps the current one. No candidates: none.
+    Bind { slot: usize, candidates: Vec<Chord>, reply: std::sync::mpsc::Sender<Result<Option<Chord>, String>> },
+    /// Unregisters every chord, or registers them again, so they reach Sol's
+    /// own windows while a new one is being recorded.
+    Pause(bool),
+}
+
+static HOTKEY_REQUESTS: Mutex<Vec<HotkeyRequest>> = Mutex::new(Vec::new());
+
 /// What was picked from the tray icon.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TrayAction {
@@ -133,11 +146,11 @@ mod imp {
             Threading::{AttachThreadInput, GetCurrentThreadId},
         },
         UI::{
-            Input::KeyboardAndMouse::{MOD_NOREPEAT, RegisterHotKey},
+            Input::KeyboardAndMouse::{MOD_NOREPEAT, RegisterHotKey, UnregisterHotKey},
             Shell::{NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NOTIFYICONDATAW, Shell_NotifyIconW},
             WindowsAndMessaging::{
                 AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu, DispatchMessageW,
-                GetCursorPos, GetForegroundWindow, GetMessageW, GetWindowThreadProcessId, HWND_TOPMOST,
+                GetCursorPos, GetForegroundWindow, GetMessageW, GetWindowThreadProcessId, HWND_TOPMOST, PostThreadMessageW,
                 IDI_APPLICATION, IsIconic, IsWindow, LoadIconW, MF_SEPARATOR, MF_STRING, MSG, PostMessageW,
                 RegisterClassW, RegisterWindowMessageW, SW_HIDE, SW_RESTORE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
                 SWP_SHOWWINDOW, SetForegroundWindow, SetWindowPos, ShowWindow, TPM_BOTTOMALIGN, TPM_RETURNCMD,
@@ -149,6 +162,93 @@ mod imp {
 
     /// The tray icon's callback message, and its id.
     const WM_TRAY: u32 = WM_APP + 1;
+    /// Posted to the win thread when `HOTKEY_REQUESTS` has work.
+    const WM_HOTKEY_REQUEST: u32 = WM_APP + 2;
+    static WIN_THREAD: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+    fn register(slot: usize, chord: &Chord) -> bool {
+        unsafe { RegisterHotKey(std::ptr::null_mut(), slot as i32 + 1, chord.modifiers | MOD_NOREPEAT, chord.vk) != 0 }
+    }
+
+    fn unregister(slot: usize) {
+        unsafe {
+            UnregisterHotKey(std::ptr::null_mut(), slot as i32 + 1);
+        }
+    }
+
+    fn post(request: HotkeyRequest) -> bool {
+        HOTKEY_REQUESTS.lock().unwrap().push(request);
+        let thread = WIN_THREAD.load(Ordering::Acquire);
+        thread != 0 && unsafe { PostThreadMessageW(thread, WM_HOTKEY_REQUEST, 0, 0) } != 0
+    }
+
+    /// Gives a hotkey slot the first free chord of `candidates` (none: no
+    /// hotkey). Keeps its current chord if none is free.
+    pub fn rebind(slot: usize, candidates: Vec<Chord>) -> Result<Option<Chord>, String> {
+        let (reply, answer) = std::sync::mpsc::channel();
+        if !post(HotkeyRequest::Bind { slot, candidates, reply }) {
+            return Err("the hotkey thread isn't running".into());
+        }
+        answer
+            .recv_timeout(std::time::Duration::from_secs(2))
+            .unwrap_or_else(|_| Err("the hotkey thread didn't answer".into()))
+    }
+
+    pub fn pause_hotkeys(paused: bool) {
+        post(HotkeyRequest::Pause(paused));
+    }
+
+    /// Runs the queued hotkey requests. `current` is each slot's chord.
+    fn run_hotkey_requests(current: &mut [Option<Chord>], paused: &mut bool) {
+        let requests: Vec<HotkeyRequest> = std::mem::take(&mut *HOTKEY_REQUESTS.lock().unwrap());
+        for request in requests {
+            match request {
+                HotkeyRequest::Pause(pause) if pause != *paused => {
+                    *paused = pause;
+                    for (slot, chord) in current.iter().enumerate() {
+                        match chord {
+                            Some(chord) if !pause => {
+                                register(slot, chord);
+                            }
+                            Some(_) => unregister(slot),
+                            None => {}
+                        }
+                    }
+                }
+                HotkeyRequest::Pause(_) => {}
+                HotkeyRequest::Bind { slot, candidates, reply } => {
+                    let Some(old) = current.get(slot).cloned() else {
+                        let _ = reply.send(Err(format!("no hotkey slot {slot}")));
+                        continue;
+                    };
+                    if !*paused && old.is_some() {
+                        unregister(slot);
+                    }
+                    let result = if candidates.is_empty() {
+                        Ok(None)
+                    } else if *paused {
+                        Ok(candidates.first().cloned())
+                    } else {
+                        candidates.iter().find(|c| register(slot, c)).cloned().map(Some).ok_or_else(|| {
+                            let tried: Vec<&str> = candidates.iter().map(|c| c.label.as_str()).collect();
+                            format!("{} taken by another app", tried.join(", "))
+                        })
+                    };
+                    match &result {
+                        Ok(chord) => current[slot] = chord.clone(),
+                        Err(_) => {
+                            if let Some(old) = &old
+                                && !*paused
+                            {
+                                register(slot, old);
+                            }
+                        }
+                    }
+                    let _ = reply.send(result);
+                }
+            }
+        }
+    }
     const TRAY_ID: u32 = 1;
     const MENU_OPEN: usize = 1;
     const MENU_SETTINGS: usize = 2;
@@ -282,6 +382,7 @@ mod imp {
         std::thread::Builder::new()
             .name("sol-hotkey".into())
             .spawn(move || {
+                WIN_THREAD.store(unsafe { GetCurrentThreadId() }, Ordering::Release);
                 // Registered with a null HWND, WM_HOTKEY goes to *this* thread's queue.
                 let results: Vec<Result<Chord, String>> = slots
                     .iter()
@@ -290,23 +391,23 @@ mod imp {
                         if candidates.is_empty() {
                             return Err("no hotkey set".into());
                         }
-                        candidates
-                            .iter()
-                            .find(|c| unsafe {
-                                RegisterHotKey(std::ptr::null_mut(), i as i32 + 1, c.modifiers | MOD_NOREPEAT, c.vk) != 0
-                            })
-                            .cloned()
-                            .ok_or_else(|| {
-                                let tried: Vec<&str> = candidates.iter().map(|c| c.label.as_str()).collect();
-                                format!("{} taken by another app", tried.join(", "))
-                            })
+                        candidates.iter().find(|c| register(i, c)).cloned().ok_or_else(|| {
+                            let tried: Vec<&str> = candidates.iter().map(|c| c.label.as_str()).collect();
+                            format!("{} taken by another app", tried.join(", "))
+                        })
                     })
                     .collect();
+                let mut current: Vec<Option<Chord>> = results.iter().map(|r| r.as_ref().ok().cloned()).collect();
+                let mut paused = false;
                 let _ = tx.send(results);
                 create_tray(tray);
 
                 let mut msg: MSG = unsafe { zeroed() };
                 while unsafe { GetMessageW(&mut msg, std::ptr::null_mut(), 0, 0) } > 0 {
+                    if msg.message == WM_HOTKEY_REQUEST && msg.hwnd.is_null() {
+                        run_hotkey_requests(&mut current, &mut paused);
+                        continue;
+                    }
                     if msg.message == WM_HOTKEY {
                         if let Some((_, shared)) = slots.get(msg.wParam.wrapping_sub(1)) {
                             shared.pending.fetch_add(1, Ordering::AcqRel);
@@ -524,6 +625,11 @@ mod imp {
         vec![Err("global hotkeys are Windows-only".into()); slots.len()]
     }
     pub fn remove_tray() {}
+    pub fn rebind(_: usize, _: Vec<Chord>) -> Result<Option<Chord>, String> {
+        let _ = &HOTKEY_REQUESTS;
+        Err("global hotkeys are Windows-only".into())
+    }
+    pub fn pause_hotkeys(_: bool) {}
     pub fn foreground() -> Option<NativeHandle> {
         None
     }

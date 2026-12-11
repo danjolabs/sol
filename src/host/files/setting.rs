@@ -59,7 +59,7 @@ pub struct ToolSettings {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub place: Option<Place>,
     /// The chord that shows and hides the tool, e.g. `Ctrl+Alt+S`. Unset: none
-    /// (a `popup` tool still comes with its panel's). Applied on restart.
+    /// (a `popup` tool still comes with its panel's). Edited here, applied on restart.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub hotkey: Option<String>,
 }
@@ -123,7 +123,7 @@ pub struct PanelSettings {
     #[schemars(range(min = 0, max = 200))]
     pub margin_y: f32,
     /// The chord that shows and hides it, e.g. `Ctrl+Alt+H`. Unset: Sol's
-    /// defaults for the place, the first that registers. Applied on restart.
+    /// defaults for the place, the first that registers. Edited here, applied on restart.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub hotkey: Option<String>,
 }

@@ -217,6 +217,8 @@ pub struct ToolInfo {
     pub hotkey: Option<String>,
     /// Why the chord from settings isn't registered.
     pub hotkey_error: Option<String>,
+    /// Why the last change of chord was refused (the chord before it stays).
+    pub hotkey_rejected: Option<String>,
 }
 
 impl ToolInfo {
@@ -238,6 +240,7 @@ impl ToolInfo {
             hotkey_setting: None,
             hotkey: None,
             hotkey_error: None,
+            hotkey_rejected: None,
         }
     }
 }
@@ -277,6 +280,8 @@ pub struct Panel {
     pub hotkey: Option<String>,
     /// Why no chord is registered; shown in the panel header and Settings.
     pub hotkey_error: Option<String>,
+    /// Why the last change of chord was refused (the chord before it stays).
+    pub hotkey_rejected: Option<String>,
 }
 
 impl Panel {
@@ -296,6 +301,7 @@ impl Panel {
             hotkey_setting: None,
             hotkey: None,
             hotkey_error: None,
+            hotkey_rejected: None,
         }
     }
 
@@ -397,6 +403,12 @@ pub enum Command {
     SetToolPinned(String, bool),
     /// The window type a tool gets from the next start.
     SetToolWindowType(String, WindowType),
+    /// A panel's chord; none: Sol's defaults for its place.
+    SetPanelHotkey(Place, Option<String>),
+    /// A tool's chord; none: no hotkey.
+    SetToolHotkey(String, Option<String>),
+    /// Stops the hotkeys while a chord is recorded in Settings, or starts them again.
+    PauseHotkeys(bool),
     /// Starts a new Sol once this one has quit.
     Restart,
     /// Opens the folder that holds `settings.json` in Explorer.
@@ -648,7 +660,7 @@ pub struct Host {
     saved_state: RefCell<String>,
     pub panels: [PanelHost; 4],
     tool_windows: Vec<ToolWindow>,
-    /// The tools that have a chord in settings.
+    /// Every tool's hotkey slot, in the order of `SolState::tools`.
     tool_hotkeys: Vec<(String, Arc<Hotkey>)>,
     /// The main window, while it is open (shared with the task opening it).
     main: Rc<RefCell<MainWindow>>,
@@ -827,13 +839,9 @@ fn finish_start(
     cx: &mut App,
 ) {
     let tray = Arc::new(Tray::default());
-    let tool_hotkeys: Vec<(String, Arc<Hotkey>)> = state
-        .borrow()
-        .tools
-        .iter()
-        .filter(|t| t.hotkey_setting.is_some())
-        .map(|t| (t.id.clone(), Arc::new(Hotkey::default())))
-        .collect();
+    // A slot for every tool, so one can be given a chord while Sol runs.
+    let tool_hotkeys: Vec<(String, Arc<Hotkey>)> =
+        state.borrow().tools.iter().map(|t| (t.id.clone(), Arc::new(Hotkey::default()))).collect();
     register_hotkeys(&state, &panels, &tool_hotkeys, tray.clone());
 
     let host = Rc::new(Host {
@@ -915,6 +923,7 @@ fn register_hotkeys(state: &Shared, panels: &[PanelHost; 4], tools: &[(String, A
                 tool.hotkey = Some(chord.label.clone());
                 format!("{id} hotkey: {}", chord.label)
             }
+            Err(_) if tool.hotkey_setting.is_none() => continue,
             Err(error) => {
                 tool.hotkey_error = Some(error.clone());
                 format!("{id} hotkey not registered: {error}")
@@ -1325,6 +1334,48 @@ impl Host {
                 }
                 self.show_main(cx);
             }
+            Command::SetPanelHotkey(place, setting) => {
+                let candidates = match &setting {
+                    Some(chord) => Chord::parse(chord).map(|c| vec![c]),
+                    None => Ok(place.default_hotkeys().iter().filter_map(|c| Chord::parse(c).ok()).collect()),
+                };
+                let result = candidates.and_then(|candidates| win::rebind(place.index(), candidates));
+                let mut s = self.state.borrow_mut();
+                let panel = s.panel_mut(place);
+                match result {
+                    Ok(chord) => {
+                        panel.hotkey = chord.map(|c| c.label);
+                        panel.hotkey_error = None;
+                        panel.hotkey_rejected = None;
+                        panel.hotkey_setting = setting;
+                    }
+                    Err(error) => panel.hotkey_rejected = Some(error),
+                }
+                s.save_settings();
+                s.revision.bump();
+            }
+            Command::SetToolHotkey(id, setting) => {
+                let Some(slot) = self.tool_hotkeys.iter().position(|(tool, _)| *tool == id) else { return };
+                let candidates = match &setting {
+                    Some(chord) => Chord::parse(chord).map(|c| vec![c]),
+                    None => Ok(Vec::new()),
+                };
+                let result = candidates.and_then(|candidates| win::rebind(Place::ALL.len() + slot, candidates));
+                let mut s = self.state.borrow_mut();
+                let Some(tool) = s.tool_mut(&id) else { return };
+                match result {
+                    Ok(chord) => {
+                        tool.hotkey = chord.map(|c| c.label);
+                        tool.hotkey_error = None;
+                        tool.hotkey_rejected = None;
+                        tool.hotkey_setting = setting;
+                    }
+                    Err(error) => tool.hotkey_rejected = Some(error),
+                }
+                s.save_settings();
+                s.revision.bump();
+            }
+            Command::PauseHotkeys(paused) => win::pause_hotkeys(paused),
             Command::SetToolWindowType(id, window_type) => {
                 let mut s = self.state.borrow_mut();
                 let Some(tool) = s.tool_mut(&id) else { return };
