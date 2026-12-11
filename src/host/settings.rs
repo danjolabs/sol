@@ -71,6 +71,13 @@ impl SettingsView {
             }
         })
         .detach();
+        // Closing the main window mid-recording must not leave the hotkeys paused.
+        cx.on_release(|this, _| {
+            if this.recording.is_some() {
+                this.state.borrow_mut().push(Command::PauseHotkeys(false));
+            }
+        })
+        .detach();
         Self {
             state,
             section: Section::General,
