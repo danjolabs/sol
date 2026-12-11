@@ -168,6 +168,7 @@ pub fn tool() -> Tool {
         }),
         start: Some(Box::new(move |cx| spawn_clock(timer, cx))),
         save: None,
+        state: None,
     }
 }
 

@@ -4,14 +4,14 @@
 //!
 //! - `panel.rs`: a panel window's root view.
 //! - `main_window.rs`, `settings.rs`, `theme.rs`: the main window and its Settings page.
-//! - `settings_file.rs`: `settings.json`.
+//! - `files/`: `settings.json` and `state.json`.
 //! - `control.rs`, `control_client.rs`: `sol://` URLs and the control pipe.
 
 mod control;
 pub mod control_client;
 mod main_window;
 mod settings;
-mod settings_file;
+mod files;
 mod theme;
 mod panel;
 
@@ -38,7 +38,11 @@ use crate::{
 };
 pub use control::unregister_scheme;
 use panel::PanelRoot;
-use settings_file::{PanelSettings, SettingsFile};
+pub use files::state::StateFile;
+use files::{
+    setting::{PanelSettings, SettingsFile},
+    state::PanelState,
+};
 
 /// A panel's size and margin limits, and its default size (logical px).
 #[derive(Clone, Copy)]
@@ -69,7 +73,7 @@ const CENTER_LIMITS: Limits = Limits {
     margin_y: 16.,
 };
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum Place {
     Left,
@@ -355,8 +359,8 @@ fn settings_path() -> PathBuf {
 }
 
 impl SolState {
-    /// The built-in tools come first, in the order given.
-    pub fn new(tools: &[Tool]) -> Shared {
+    /// The tools in the order given, with the settings and the last state applied.
+    pub fn new(tools: &[Tool], saved: &StateFile) -> Shared {
         let mut state = Self {
             tools: tools.iter().map(ToolInfo::built_in).collect(),
             panels: Place::ALL.map(Panel::new),
@@ -367,6 +371,11 @@ impl SolState {
             command_signal: Arc::default(),
         };
         state.load_settings();
+        for panel in &mut state.panels {
+            if let Some(active) = saved.panels.get(&panel.place).and_then(|p| p.active.clone()) {
+                panel.active = active;
+            }
+        }
         Rc::new(RefCell::new(state))
     }
 
@@ -389,9 +398,6 @@ impl SolState {
             panel.set_margins(v.margin_x, v.margin_y);
             panel.set_size(v.width.unwrap_or(panel.width), v.height.unwrap_or(panel.height));
             panel.hotkey_setting = v.hotkey.clone();
-            if let Some(active) = &v.active {
-                panel.active = active.clone();
-            }
         }
         for p in &mut self.tools {
             if let Some(&place) = saved.tool_places.get(&p.id).or(saved.plugin_places.get(&p.id)) {
@@ -414,7 +420,6 @@ impl SolState {
                 margin_x: p.margin_x,
                 margin_y: p.margin_y,
                 hotkey: p.hotkey_setting.clone(),
-                active: Some(p.active.clone()),
             };
         }
         for t in &self.tools {
@@ -507,6 +512,8 @@ pub struct Host {
     pub state: Shared,
     /// The tools (their `start` already taken).
     tools: Rc<Vec<Tool>>,
+    /// What `state.json` holds, so it is written only when that changes.
+    saved_state: RefCell<String>,
     pub panels: [PanelHost; 4],
     /// The main window, while it is open (shared with the task opening it).
     main: Rc<RefCell<MainWindow>>,
@@ -625,6 +632,7 @@ fn finish_start(
     let host = Rc::new(Host {
         state: state.clone(),
         tools,
+        saved_state: RefCell::default(),
         panels,
         main: Rc::new(RefCell::new(main.map_or(MainWindow::Closed, MainWindow::Open))),
     });
@@ -742,6 +750,30 @@ impl Host {
             {
                 self.state.borrow_mut().log(format!("{} not saved: {error:#}", tool.entry.id));
             }
+        }
+        self.save_state();
+    }
+
+    /// Writes `state.json` if what it holds changed.
+    fn save_state(&self) {
+        let mut file = StateFile::default();
+        for p in &self.state.borrow().panels {
+            if !p.active.is_empty() {
+                file.panels.insert(p.place, PanelState { active: Some(p.active.clone()) });
+            }
+        }
+        for tool in self.tools.iter() {
+            if let Some(state) = &tool.state {
+                file.tools.insert(tool.entry.id.to_string(), state());
+            }
+        }
+        let text = file.to_text();
+        if *self.saved_state.borrow() == text {
+            return;
+        }
+        match StateFile::write_text(&text) {
+            Ok(()) => *self.saved_state.borrow_mut() = text,
+            Err(error) => self.state.borrow_mut().log(format!("state not saved: {error}")),
         }
     }
 
@@ -897,7 +929,6 @@ impl Host {
                 if let Some(place) = place {
                     self.state.borrow_mut().panel_mut(place).active = id;
                     self.sync_roots(cx);
-                    self.state.borrow().save_settings();
                     if self.state.borrow().panel(place).shown {
                         self.focus_active(place, cx);
                     }

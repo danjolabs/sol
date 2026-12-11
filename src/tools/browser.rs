@@ -2,12 +2,7 @@
 //! page is made the first time it is drawn. While it has the keyboard, Escape
 //! goes to the page, not to Sol.
 
-use std::{
-    cell::{Cell, RefCell},
-    path::PathBuf,
-    rc::Rc,
-    sync::Arc,
-};
+use std::{cell::RefCell, rc::Rc, sync::Arc};
 
 use gpui_kit::{
     AppContext as _, Context, Entity, Focusable as _, InteractiveElement as _, IntoElement, ParentElement as _,
@@ -16,7 +11,7 @@ use gpui_kit::{
     base::input::{Input, InputEvent, InputState},
 };
 use gpui_webview::WebView;
-use serde_json::json;
+use serde_json::{Value, json};
 use wry::{WebContext, WebViewBuilder};
 
 use super::{Entry, Tool, ToolView};
@@ -31,55 +26,29 @@ const HOME: &str = "https://claude.ai";
 /// What outlives the view: the address, and the WebView2 profile.
 struct State {
     url: RefCell<String>,
-    /// Changed since the last write.
-    dirty: Cell<bool>,
     /// Bumped when the page navigates, so the address bar follows.
     navigated: Arc<Revision>,
     context: RefCell<WebContext>,
-    path: PathBuf,
 }
 
 impl State {
-    fn open() -> Rc<Self> {
-        let path = data_dir().join("browser.json");
-        let url = std::fs::read_to_string(&path)
-            .ok()
-            .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
-            .and_then(|v| v["url"].as_str().map(str::to_string))
-            .unwrap_or_else(|| HOME.into());
-        Rc::new(Self {
-            url: RefCell::new(url),
-            dirty: Cell::new(false),
-            navigated: Arc::default(),
-            context: RefCell::new(WebContext::new(Some(data_dir().join("webview")))),
-            path,
-        })
-    }
-
     fn set_url(&self, url: String) {
         if *self.url.borrow() != url {
             *self.url.borrow_mut() = url;
-            self.dirty.set(true);
             self.navigated.bump();
         }
     }
-
-    fn save(&self) -> anyhow::Result<()> {
-        if !self.dirty.get() {
-            return Ok(());
-        }
-        if let Some(dir) = self.path.parent() {
-            std::fs::create_dir_all(dir)?;
-        }
-        std::fs::write(&self.path, json!({ "url": *self.url.borrow() }).to_string())?;
-        self.dirty.set(false);
-        Ok(())
-    }
 }
 
-pub fn tool() -> Tool {
-    let state = State::open();
-    let save_state = state.clone();
+/// The browser tool, at the address in `saved` (`{ "url": ... }`).
+pub fn tool(saved: Option<&Value>) -> Tool {
+    let url = saved.and_then(|v| v["url"].as_str()).unwrap_or(HOME).to_string();
+    let state = Rc::new(State {
+        url: RefCell::new(url),
+        navigated: Arc::default(),
+        context: RefCell::new(WebContext::new(Some(data_dir().join("webview")))),
+    });
+    let saved_state = state.clone();
     Tool {
         entry: Entry {
             id: "browser",
@@ -91,7 +60,8 @@ pub fn tool() -> Tool {
         view: Box::new(move |window, cx| Rc::new(cx.new(|cx| Browser::new(state.clone(), window, cx)))),
         page: None,
         start: None,
-        save: Some(Box::new(move || save_state.save())),
+        save: None,
+        state: Some(Box::new(move || json!({ "url": *saved_state.url.borrow() }))),
     }
 }
 

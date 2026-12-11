@@ -50,8 +50,9 @@ fn main() {
         return;
     }
 
-    let tools = tools::all();
-    let state = host::SolState::new(&tools);
+    let saved = host::StateFile::read();
+    let tools = tools::all(&saved.tools);
+    let state = host::SolState::new(&tools, &saved);
 
     gpui_kit::application().run(move |cx: &mut App| {
         // GPUI Base: inputs and the global theme.

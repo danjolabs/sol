@@ -6,7 +6,7 @@ use std::{collections::BTreeMap, path::Path};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use super::Place;
+use crate::host::Place;
 
 const SCHEMA_FILE: &str = "settings.schema.json";
 
@@ -89,14 +89,11 @@ pub struct PanelSettings {
     /// defaults for the place, the first that registers. Applied on restart.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub hotkey: Option<String>,
-    /// The id of the tool it shows.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub active: Option<String>,
 }
 
 impl Default for PanelSettings {
     fn default() -> Self {
-        Self { enabled: true, width: None, height: None, margin_x: 0., margin_y: 0., hotkey: None, active: None }
+        Self { enabled: true, width: None, height: None, margin_x: 0., margin_y: 0., hotkey: None }
     }
 }
 

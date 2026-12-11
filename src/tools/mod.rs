@@ -3,7 +3,10 @@
 
 use std::rc::Rc;
 
+use std::collections::BTreeMap;
+
 use gpui_kit::{AnyView, App, Window};
+use serde_json::Value;
 
 use crate::host::Place;
 
@@ -38,8 +41,11 @@ pub trait ToolView {
 /// Runs once, as the application starts.
 pub type Start = Box<dyn FnOnce(&mut App)>;
 
-/// Writes a tool's state to disk if it changed.
+/// Writes a tool's data to disk if it changed.
 pub type Save = Box<dyn Fn() -> anyhow::Result<()>>;
+
+/// A tool's part of `state.json`.
+pub type State = Box<dyn Fn() -> Value>;
 
 /// Makes a tool's view in a panel window.
 pub type ViewFactory = Box<dyn Fn(&mut Window, &mut App) -> Rc<dyn ToolView>>;
@@ -64,11 +70,13 @@ pub struct Tool {
     pub page: Option<Page>,
     /// Runs once, as the application starts.
     pub start: Option<Start>,
-    /// Writes the tool's state to disk if it changed.
+    /// Writes the tool's data to disk if it changed.
     pub save: Option<Save>,
+    /// Its part of `state.json`, handed back to it at the next start.
+    pub state: Option<State>,
 }
 
-/// Every tool, in list order.
-pub fn all() -> Vec<Tool> {
-    vec![scratchpad::tool(), pomodoro::tool(), browser::tool()]
+/// Every tool, in list order, each with its part of the last `state.json`.
+pub fn all(saved: &BTreeMap<String, Value>) -> Vec<Tool> {
+    vec![scratchpad::tool(), pomodoro::tool(), browser::tool(saved.get("browser"))]
 }
