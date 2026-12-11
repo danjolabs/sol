@@ -46,7 +46,7 @@ struct Drag {
 }
 
 /// The edges a panel can be resized from: those facing the desktop. A
-/// centered bar grows both ways from its side edges.
+/// center panel grows both ways from its side edges.
 fn edges(place: Place) -> &'static [Edge] {
     match place {
         Place::Left => &[Edge::Right],

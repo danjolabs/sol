@@ -133,7 +133,7 @@ impl Render for SettingsView {
 
 impl SettingsView {
     /// The screen as a square with a button on each edge where a panel sits:
-    /// sidebars full height, center bars short and centered.
+    /// side panels full height, center panels short and centered.
     fn panel_map(&self, panels: &[Panel], cx: &mut Context<Self>) -> impl IntoElement {
         const SIZE: f32 = 120.;
         const INSET: f32 = 6.;
@@ -161,7 +161,7 @@ impl SettingsView {
                         cx.notify();
                     }));
                 let edge = px(INSET);
-                // Center bars stop short of the sidebars.
+                // Center panels stop short of the side panels.
                 let span = px(INSET + THICK + 6.);
                 match place {
                     Place::Left => button.left(edge).top(edge).bottom(edge).w(px(THICK)),
@@ -193,8 +193,8 @@ fn tool_row(state: &Shared, t: &ToolInfo) -> AnyElement {
     setting_row(&t.name, detail, control, false)
 }
 
-/// Enabled and hotkey, size, margins. A sidebar is full height, sized by
-/// width; a center bar is sized by width and height, and centered.
+/// Enabled and hotkey, size, margins. A side panel is full height, sized by
+/// width; a center panel is sized by width and height, and centered.
 fn panel_rows(state: &Shared, p: &Panel) -> Vec<AnyElement> {
     let place = p.place;
     let side = place.is_side();

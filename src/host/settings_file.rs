@@ -41,13 +41,13 @@ pub struct SettingsFile {
 #[derive(Serialize, Deserialize, JsonSchema, Default)]
 #[serde(default)]
 pub struct Panels {
-    /// The left sidebar.
+    /// The left side panel.
     pub left: PanelSettings,
-    /// The right sidebar.
+    /// The right side panel.
     pub right: PanelSettings,
-    /// The center bar at the top.
+    /// The center panel at the top.
     pub top: PanelSettings,
-    /// The center bar at the bottom.
+    /// The center panel at the bottom.
     pub bottom: PanelSettings,
 }
 
@@ -79,13 +79,13 @@ pub struct PanelSettings {
     /// Logical px. Unset: the default for the place.
     #[schemars(range(min = 240, max = 1600))]
     pub width: Option<f32>,
-    /// Logical px; center bars only (sidebars are full height).
+    /// Logical px; center panels only (side panels are full height).
     #[schemars(range(min = 120, max = 1000))]
     pub height: Option<f32>,
-    /// Logical px. Sidebars: from the edge they're docked to. Unused by center bars.
+    /// Logical px. Side panels: from the edge they're docked to. Unused by center panels.
     #[schemars(range(min = 0, max = 400))]
     pub margin_x: f32,
-    /// Logical px. Sidebars: from the top and bottom of the work area. Center bars: from their edge.
+    /// Logical px. Side panels: from the top and bottom of the work area. Center panels: from their edge.
     #[schemars(range(min = 0, max = 400))]
     pub margin_y: f32,
     /// The chord that shows and hides it, e.g. `Ctrl+Alt+H`. Unset: Sol's

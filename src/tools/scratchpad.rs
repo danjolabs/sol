@@ -1,4 +1,4 @@
-//! The scratchpad: one text, edited from two places — the sidebar's editor (a
+//! The scratchpad: one text, edited from two places — the side panel's editor (a
 //! gpui-base `Textarea`, the editor the spike measured at ~4–5 ms per key up
 //! to 100k lines) and the main window's Scratchpad page. Each editor hands
 //! its edits to `Store` once typing pauses, and takes the other's from it;
@@ -24,7 +24,7 @@ use crate::{
 /// How long typing pauses before an editor hands its edits to the store.
 const HAND_OVER_AFTER: Duration = Duration::from_millis(250);
 
-/// The scratchpad: the sidebar's editor, the main window's page, and the
+/// The scratchpad: the side panel's editor, the main window's page, and the
 /// text on disk.
 pub fn tool() -> Tool {
     let store = Store::open(data_dir().join("scratchpad.md"));
@@ -98,7 +98,7 @@ impl Store {
     }
 }
 
-/// An editor on the scratchpad text: the sidebar's, or the main window's
+/// An editor on the scratchpad text: the side panel's, or the main window's
 /// page (`page`: larger, with a footer).
 struct Scratchpad {
     editor: Entity<TextareaState>,
@@ -194,7 +194,7 @@ impl Render for Scratchpad {
                     .border_color(rgb(0xe4e4e7))
                     .text_size(px(11.))
                     .text_color(rgb(0x71717a))
-                    .child("Saved to %APPDATA%\\sol\\scratchpad.md · same text as the sidebar's scratchpad"),
+                    .child("Saved to %APPDATA%\\sol\\scratchpad.md · same text as the side panel's scratchpad"),
             )
     }
 }

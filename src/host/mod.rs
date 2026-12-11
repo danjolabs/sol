@@ -1,8 +1,8 @@
 //! The Sol host: four panel windows, their hotkeys, the tools in them, and
 //! summon / dismiss with focus returned to the app underneath.
 //!
-//! Places (PRD H3): full-height **left and right sidebars** and two **center
-//! bars**, top and bottom, each summoned and dismissed by its own hotkey. Plus a normal
+//! Places (PRD H3): full-height **left and right side panels** and two
+//! **center panels**, top and bottom, each summoned and dismissed by its own hotkey. Plus a normal
 //! **main window** with Settings and a page per tool;
 //! closing it leaves Sol running, and `sol` / `sol://app/show` reopens it.
 //!
@@ -77,13 +77,13 @@ impl Place {
             Place::Bottom => "bottom",
         }
     }
-    /// As a heading: "Left sidebar".
+    /// As a heading: "Left side panel".
     pub fn label_title(self) -> &'static str {
         match self {
-            Place::Left => "Left sidebar",
-            Place::Right => "Right sidebar",
-            Place::Top => "Center top",
-            Place::Bottom => "Center bottom",
+            Place::Left => "Left side panel",
+            Place::Right => "Right side panel",
+            Place::Top => "Top center panel",
+            Place::Bottom => "Bottom center panel",
         }
     }
     pub fn short_label(self) -> &'static str {
@@ -96,10 +96,10 @@ impl Place {
     }
     pub fn label(self) -> &'static str {
         match self {
-            Place::Left => "left sidebar",
-            Place::Right => "right sidebar",
-            Place::Top => "center top",
-            Place::Bottom => "center bottom",
+            Place::Left => "left side panel",
+            Place::Right => "right side panel",
+            Place::Top => "top center panel",
+            Place::Bottom => "bottom center panel",
         }
     }
     pub fn parse(s: &str) -> Option<Self> {
@@ -111,7 +111,7 @@ impl Place {
             _ => None,
         }
     }
-    /// A sidebar: full height, sized by width only.
+    /// A side panel: full height, sized by width only.
     pub fn is_side(self) -> bool {
         matches!(self, Place::Left | Place::Right)
     }
@@ -175,13 +175,13 @@ pub struct Panel {
     pub place: Place,
     /// Off: the hotkey is ignored and the panel stays hidden.
     pub enabled: bool,
-    /// Sidebars: from the edge they're docked to. Center bars are centered, so unused.
+    /// Side panels: from the edge they're docked to. Center panels are centered, so unused.
     pub margin_x: f32,
-    /// Sidebars: from the top and bottom of the work area. Center bars: from their edge.
+    /// Side panels: from the top and bottom of the work area. Center panels: from their edge.
     pub margin_y: f32,
     /// Logical px. Dragged from the panel's inner edge.
     pub width: f32,
-    /// Center bars only (sidebars are full height).
+    /// Center panels only (side panels are full height).
     pub height: f32,
     pub active: String,
     pub shown: bool,
@@ -277,13 +277,13 @@ pub enum Command {
     Activate(String),
     NextTool(Place, isize),
     SetPanel(Place, bool),
-    /// Logical px (`height` is ignored for sidebars). Sent when a resize drag ends.
+    /// Logical px (`height` is ignored for side panels). Sent when a resize drag ends.
     SetSize {
         place: Place,
         width: f32,
         height: f32,
     },
-    /// Logical px: `margin_x` from the sidebar's edge, `margin_y` from the top and bottom.
+    /// Logical px: `margin_x` from the side panel's edge, `margin_y` from the top and bottom.
     SetMargins {
         place: Place,
         margin_x: f32,
@@ -495,7 +495,7 @@ enum MainWindow {
 
 fn main_window_options(cx: &App) -> WindowOptions {
     WindowOptions {
-        window_bounds: Some(WindowBounds::Windowed(Bounds::centered(None, size(px(960.), px(640.)), cx))),
+        window_bounds: Some(WindowBounds::Windowed(Bounds::centered(None, size(px(1200.), px(800.)), cx))),
         // The system title bar is hidden on Windows and macOS; `MainView` draws
         // its own (drag strip + caption buttons).
         titlebar: Some(TitlebarOptions {
@@ -703,7 +703,7 @@ impl Host {
     }
 
     /// Lets every Rust tool view exchange edits with its tool's state
-    /// (e.g. the sidebar's scratchpad and the store), then has each tool
+    /// (e.g. the side panel's scratchpad and the store), then has each tool
     /// write what changed to disk.
     fn sync_tools(&self, cx: &mut App) {
         for panel in &self.panels {
@@ -984,7 +984,7 @@ impl Host {
             let others: Vec<Panel> = s.panels.iter().filter(|o| o.place != place && o.shown).cloned().collect();
             (hwnd, others, s.active_needs_focus(place))
         };
-        // Rust tool views show the latest state, e.g. the sidebar's scratchpad
+        // Rust tool views show the latest state, e.g. the side panel's scratchpad
         // shows text the main window's page changed a moment ago.
         self.sync_tools(cx);
         let previous = match win::foreground() {
@@ -1116,7 +1116,7 @@ fn spawn_command_loop(host: Rc<Host>, cx: &mut App) {
     .detach();
 }
 
-/// Keeps Rust tool views and their state in step (the sidebar's scratchpad
+/// Keeps Rust tool views and their state in step (the side panel's scratchpad
 /// and the main window's page), and has tools write what changed to disk
 /// (PRD goal 4: on disk within ~a second).
 fn spawn_sync(host: Rc<Host>, cx: &mut App) {
