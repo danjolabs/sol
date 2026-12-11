@@ -244,6 +244,8 @@ pub struct Panel {
     pub shown: bool,
     pub hwnd: Option<NativeHandle>,
     pub previous: Option<Previous>,
+    /// Has been the active window since it was summoned, so losing that closes it.
+    pub armed: bool,
     /// The chord from settings, if any (otherwise `Place::default_hotkeys`).
     pub hotkey_setting: Option<String>,
     /// The chord actually registered.
@@ -265,6 +267,7 @@ impl Panel {
             shown: false,
             hwnd: None,
             previous: None,
+            armed: false,
             hotkey_setting: None,
             hotkey: None,
             hotkey_error: None,
@@ -740,7 +743,10 @@ fn open_tool_window(state: &Shared, id: String, cx: &mut App) -> Task<Option<Too
 fn open_panel(state: &Shared, place: Place, cx: &mut App) -> Task<PanelHost> {
     let root = cx.new(|cx| PanelRoot::new(state.clone(), place, cx));
     let view = root.clone();
-    let opening = cx.open_window(panel_options(cx), move |_, _| view);
+    let opening = cx.open_window(panel_options(cx), move |window, cx| {
+        view.update(cx, |_, cx| cx.observe_window_activation(window, PanelRoot::activation_changed).detach());
+        view
+    });
     let state = state.clone();
     cx.spawn(async move |cx| {
         let window: AnyWindowHandle = opening.await.expect("open Sol panel window").into();
@@ -1414,6 +1420,7 @@ impl Host {
             let p = s.panel_mut(place);
             p.shown = true;
             p.previous = previous;
+            p.armed = false;
             p.apply_dock();
             s.revision.bump();
         }
@@ -1468,7 +1475,9 @@ impl Host {
         }
         {
             let mut s = self.state.borrow_mut();
-            s.panel_mut(place).shown = false;
+            let p = s.panel_mut(place);
+            p.shown = false;
+            p.armed = false;
             s.revision.bump();
         }
         win::hide(hwnd);

@@ -139,6 +139,21 @@ impl PanelRoot {
         .into_any_element()
     }
 
+    /// Arms the panel when it becomes the active window (summoned taking focus,
+    /// or clicked into), and closes an armed one when it stops being active.
+    pub fn activation_changed(&mut self, window: &mut Window, _cx: &mut Context<Self>) {
+        let mut s = self.state.borrow_mut();
+        let panel = s.panel_mut(self.place);
+        if !panel.shown {
+            return;
+        }
+        if window.is_window_active() {
+            panel.armed = true;
+        } else if panel.armed {
+            s.push(Command::Dismiss(self.place));
+        }
+    }
+
     /// Moves the keyboard into the active tool: what its view names.
     pub fn focus_active(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let active = self.state.borrow().panel(self.place).active.clone();
