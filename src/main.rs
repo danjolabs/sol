@@ -11,6 +11,7 @@ mod host;
 mod native;
 mod tools;
 mod revision;
+mod ui;
 mod win;
 
 use gpui_kit::App;

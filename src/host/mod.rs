@@ -13,7 +13,7 @@ pub mod control_client;
 mod main_window;
 mod settings;
 mod files;
-mod theme;
+pub mod theme;
 mod panel;
 mod tool_window;
 
