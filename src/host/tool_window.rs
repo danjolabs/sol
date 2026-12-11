@@ -5,24 +5,59 @@ use std::rc::Rc;
 
 use gpui_kit::{
     App, Bounds, Context, DisplayId, FocusHandle, InteractiveElement as _, IntoElement, ParentElement as _, Pixels,
-    Point, Render, Styled as _, TitlebarOptions, Window, WindowBounds, WindowKind, WindowOptions, div,
-    prelude::FluentBuilder as _, point, px, rgb, size,
+    Point, Render, SharedString, StatefulInteractiveElement as _, Styled as _, TitlebarOptions, Window, WindowBounds,
+    WindowOptions, div, point, prelude::FluentBuilder as _, px, rgb, rgba, size,
 };
 
 use super::{
-    Panel,
+    Command, Kind, Panel, Shared,
     files::state::{WindowMode, WindowState},
+    main_window::title_bar,
+    theme,
 };
 use crate::{tools::ToolView, win};
 
 pub struct ToolRoot {
+    state: Shared,
+    id: String,
+    title: SharedString,
     pub view: Option<Rc<dyn ToolView>>,
     focus: FocusHandle,
 }
 
 impl ToolRoot {
-    pub fn new(cx: &mut Context<Self>) -> Self {
-        Self { view: None, focus: cx.focus_handle() }
+    pub fn new(state: Shared, id: String, title: SharedString, cx: &mut Context<Self>) -> Self {
+        Self { state, id, title, view: None, focus: cx.focus_handle() }
+    }
+
+    /// Under the tool: the pin, on the right.
+    fn bottom_bar(&self) -> impl IntoElement {
+        let pinned = self.state.borrow().tool(&self.id).is_some_and(|t| t.pinned);
+        let state = self.state.clone();
+        let id = self.id.clone();
+        let pin = div()
+            .id("pin")
+            .w(px(28.))
+            .h_full()
+            .flex()
+            .items_center()
+            .justify_center()
+            // Segoe Fluent Icons: Unpin while pinned, Pin otherwise.
+            .font_family("Segoe Fluent Icons")
+            .text_size(px(12.))
+            .text_color(rgb(if pinned { theme::FOREGROUND } else { theme::MUTED }))
+            .hover(|style| style.bg(rgba(theme::HOVER)).text_color(rgb(theme::FOREGROUND)))
+            .on_click(move |_, _, _| state.borrow_mut().push(Command::SetToolPinned(id.clone(), !pinned)))
+            .child(if pinned { "\u{E77A}" } else { "\u{E718}" });
+        div()
+            .h(px(24.))
+            .flex_none()
+            .flex()
+            .justify_end()
+            .bg(rgb(theme::CHROME))
+            .border_t_1()
+            .border_color(rgb(theme::BORDER))
+            .when(cfg!(windows), |el| el.child(pin))
     }
 
     pub fn focus_tool(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -38,16 +73,24 @@ impl Render for ToolRoot {
         div()
             .track_focus(&self.focus)
             .size_full()
-            .bg(rgb(0xffffff))
-            .text_color(rgb(0x18181b))
-            .map(|el| match &self.view {
+            .flex()
+            .flex_col()
+            .bg(rgb(theme::BACKGROUND))
+            .text_color(rgb(theme::FOREGROUND))
+            .child(title_bar(self.title.clone()))
+            .child(div().flex_1().min_h_0().overflow_hidden().map(|el| match &self.view {
                 Some(view) => el.child(view.view()),
-                None => el.p_4().text_sm().text_color(rgb(0x71717a)).child("This tool is off. Turn it on in Sol's Settings."),
-            })
+                None => el
+                    .p_4()
+                    .text_sm()
+                    .text_color(rgb(theme::DIM))
+                    .child("This tool is off. Turn it on in Sol's Settings."),
+            }))
+            .child(self.bottom_bar())
     }
 }
 
-/// Opened hidden, with the system title bar. Maximized and fullscreen are
+/// Opened hidden; `ToolRoot` draws the title bar. Maximized and fullscreen are
 /// applied when it is first shown: GPUI applies them to a hidden window only
 /// through `activate_window`, which also sends a synthetic Alt press.
 pub fn options(title: &str, bounds: Bounds<Pixels>, display_id: Option<DisplayId>) -> WindowOptions {
@@ -55,10 +98,10 @@ pub fn options(title: &str, bounds: Bounds<Pixels>, display_id: Option<DisplayId
         window_bounds: Some(WindowBounds::Windowed(bounds)),
         titlebar: Some(TitlebarOptions {
             title: Some(title.to_string().into()),
-            appears_transparent: false,
-            traffic_light_position: None,
+            appears_transparent: cfg!(any(windows, target_os = "macos")),
+            traffic_light_position: cfg!(target_os = "macos").then(|| point(px(12.), px(12.))),
         }),
-        kind: WindowKind::Normal,
+        kind: Kind::Normal.into(),
         focus: false,
         show: false,
         display_id,
@@ -131,6 +174,7 @@ pub fn window_state(bounds: WindowBounds) -> WindowState {
     };
     WindowState {
         mode,
+        pinned: false,
         x: f32::from(b.origin.x),
         y: f32::from(b.origin.y),
         width: f32::from(b.size.width),

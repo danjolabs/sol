@@ -107,6 +107,11 @@ fn parse(host: &Host, path: &str) -> Result<Vec<Command>, String> {
                     return Err(format!("tool `{id}` has its own window, not a panel"));
                 }
                 ["activate"] => vec![Command::Activate(id)],
+                ["pin", _] if tool.kind != Kind::Normal => {
+                    return Err(format!("tool `{id}` is in a panel; only its own window can be pinned"));
+                }
+                ["pin", "on"] => vec![Command::SetToolPinned(id, true)],
+                ["pin", "off"] => vec![Command::SetToolPinned(id, false)],
                 ["focus", "on"] => vec![Command::SetToolFocus(id, true)],
                 ["focus", "off"] => vec![Command::SetToolFocus(id, false)],
                 ["on"] => vec![Command::SetTool(id, true)],

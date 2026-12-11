@@ -26,6 +26,9 @@ const WINDOW_KEY: &str = "window_state";
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq)]
 pub struct WindowState {
     pub mode: WindowMode,
+    /// Kept above other windows.
+    #[serde(default)]
+    pub pinned: bool,
     pub x: f32,
     pub y: f32,
     pub width: f32,
@@ -114,7 +117,8 @@ mod tests {
 
     #[test]
     fn keeps_window_state_apart_from_the_tool() {
-        let window = WindowState { mode: WindowMode::Maximized, x: 10., y: 20., width: 400., height: 600. };
+        let window =
+            WindowState { mode: WindowMode::Maximized, pinned: true, x: 10., y: 20., width: 400., height: 600. };
         let mut file = StateFile::default();
         file.insert_tool("browser", Some(serde_json::json!({ "url": "https://example.com" })), Some(&window));
         file.insert_tool("scratchpad", None, Some(&window));

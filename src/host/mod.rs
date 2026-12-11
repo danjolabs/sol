@@ -162,6 +162,17 @@ pub enum Kind {
     Normal,
 }
 
+/// The GPUI kind of the window a tool shows in: a `popup` tool's panel, or a
+/// `normal` tool's own window.
+impl From<Kind> for WindowKind {
+    fn from(kind: Kind) -> Self {
+        match kind {
+            Kind::Popup => WindowKind::PopUp,
+            Kind::Normal => WindowKind::Normal,
+        }
+    }
+}
+
 impl Kind {
     pub fn as_str(self) -> &'static str {
         match self {
@@ -188,6 +199,8 @@ pub struct ToolInfo {
     pub loaded: bool,
     /// Its window, for a `normal` tool.
     pub hwnd: Option<NativeHandle>,
+    /// A `normal` tool's window is kept above other windows.
+    pub pinned: bool,
     /// The chord from settings, if any.
     pub hotkey_setting: Option<String>,
     /// The chord actually registered.
@@ -210,6 +223,7 @@ impl ToolInfo {
             enabled: true,
             loaded: false,
             hwnd: None,
+            pinned: false,
             hotkey_setting: None,
             hotkey: None,
             hotkey_error: None,
@@ -368,6 +382,8 @@ pub enum Command {
     SetHideFromCapture(bool),
     /// Whether a tool's panel or window takes the keyboard from the next time it shows.
     SetToolFocus(String, bool),
+    /// Keeps a `normal` tool's window above other windows, or lets it go.
+    SetToolPinned(String, bool),
     /// Shows a tool: its panel with it active, or its window.
     ShowTool(String),
     HideTool(String),
@@ -424,6 +440,9 @@ impl SolState {
             command_signal: Arc::default(),
         };
         state.load_settings();
+        for tool in &mut state.tools {
+            tool.pinned = state.windows.get(&tool.id).is_some_and(|w| w.pinned);
+        }
         for panel in &mut state.panels {
             if let Some(active) = saved.panels.get(&panel.place).and_then(|p| p.active.clone()) {
                 panel.active = active;
@@ -574,6 +593,7 @@ impl SolState {
                 "hotkey": p.hotkey,
                 "hotkey_error": p.hotkey_error,
                 "window_shown": p.hwnd.map(win::is_visible),
+                "pinned": p.pinned,
             })).collect::<Vec<_>>(),
         })
     }
@@ -642,7 +662,7 @@ fn panel_options(cx: &App) -> WindowOptions {
     WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(bounds)),
         titlebar: None,
-        kind: WindowKind::PopUp,
+        kind: Kind::Popup.into(),
         focus: false,
         show: false,
         is_movable: false,
@@ -703,7 +723,7 @@ fn open_tool_window(state: &Shared, id: String, cx: &mut App) -> Task<Option<Too
         let (bounds, display_id) = tool_window::placement(s.windows.get(&id), s.panel(tool.place), cx);
         (tool.name.clone(), bounds, display_id)
     };
-    let root = cx.new(ToolRoot::new);
+    let root = cx.new(|cx| ToolRoot::new(state.clone(), id.clone(), title.clone().into(), cx));
     let view = root.clone();
     let (closing_state, closing_id) = (state.clone(), id.clone());
     let opening = cx.open_window(tool_window::options(&title, bounds, display_id), move |window, cx| {
@@ -733,6 +753,11 @@ fn open_tool_window(state: &Shared, id: String, cx: &mut App) -> Task<Option<Too
             }
             if let Some(tool) = s.tool_mut(&id) {
                 tool.hwnd = hwnd;
+                if let Some(hwnd) = hwnd
+                    && tool.pinned
+                {
+                    win::set_topmost(hwnd, true);
+                }
             }
             Some(ToolWindow { id, window, root, hwnd, shown_once: Cell::new(false) })
         })
@@ -951,6 +976,15 @@ impl Host {
                 && let Ok(bounds) = tw.window.update(cx, |_, window, _| window.window_bounds())
             {
                 self.state.borrow_mut().windows.insert(tw.id.clone(), tool_window::window_state(bounds));
+            }
+        }
+        {
+            let mut s = self.state.borrow_mut();
+            let pins: Vec<(String, bool)> = s.tools.iter().map(|t| (t.id.clone(), t.pinned)).collect();
+            for (id, pinned) in pins {
+                if let Some(window) = s.windows.get_mut(&id) {
+                    window.pinned = pinned;
+                }
             }
         }
         let mut file = StateFile::default();
@@ -1214,6 +1248,23 @@ impl Host {
                 drop(s);
                 // The border depends on whether the panel is flush with the edges.
                 self.panel(place).root.update(cx, |_, cx| cx.notify());
+            }
+            Command::SetToolPinned(id, on) => {
+                let hwnd = {
+                    let mut s = self.state.borrow_mut();
+                    let Some(tool) = s.tool_mut(&id) else { return };
+                    tool.pinned = on;
+                    let hwnd = tool.hwnd;
+                    s.revision.bump();
+                    hwnd
+                };
+                if let Some(hwnd) = hwnd {
+                    win::set_topmost(hwnd, on);
+                }
+                if let Some(tw) = self.tool_window(&id) {
+                    tw.root.update(cx, |_, cx| cx.notify());
+                }
+                self.save_state(cx);
             }
             Command::SetToolFocus(id, on) => {
                 let mut s = self.state.borrow_mut();

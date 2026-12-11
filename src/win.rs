@@ -469,6 +469,22 @@ mod imp {
         }
     }
 
+    /// Keeps the window above all others that aren't topmost, or lets it go.
+    pub fn set_topmost(h: NativeHandle, on: bool) {
+        use windows_sys::Win32::UI::WindowsAndMessaging::HWND_NOTOPMOST;
+        unsafe {
+            SetWindowPos(
+                hwnd(h),
+                if on { HWND_TOPMOST } else { HWND_NOTOPMOST },
+                0,
+                0,
+                0,
+                0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+            );
+        }
+    }
+
     /// Moves and sizes the window (physical pixels), keeping it topmost and
     /// without showing or activating it.
     pub fn set_rect(h: NativeHandle, r: Rect) {
@@ -527,6 +543,7 @@ mod imp {
         None
     }
     pub fn set_rect(_: NativeHandle, _: Rect) {}
+    pub fn set_topmost(_: NativeHandle, _: bool) {}
     pub fn cursor_pos() -> Option<(i32, i32)> {
         None
     }

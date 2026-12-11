@@ -126,7 +126,7 @@ impl MainView {
 }
 
 /// Drag strip and caption buttons. macOS keeps its native traffic lights on the left.
-fn title_bar() -> impl IntoElement {
+pub(super) fn title_bar(title: SharedString) -> impl IntoElement {
     // Segoe Fluent Icons: ChromeMinimize, ChromeMaximize, ChromeClose.
     let caption = |area: WindowControlArea, glyph: &'static str, hover: u32, hover_text: u32| {
         div()
@@ -163,7 +163,7 @@ fn title_bar() -> impl IntoElement {
                 .items_center()
                 .text_size(px(12.))
                 .text_color(rgb(theme::MUTED))
-                .child("Sol"),
+                .child(title),
         )
         .when(cfg!(windows), |el| {
             el.child(caption(WindowControlArea::Min, "\u{E921}", theme::HOVER, theme::FOREGROUND))
@@ -181,7 +181,7 @@ impl Render for MainView {
             .flex_col()
             .bg(rgb(theme::BACKGROUND))
             .text_color(rgb(theme::FOREGROUND))
-            .child(title_bar())
+            .child(title_bar("Sol".into()))
             .child(
                 div()
                     .flex_1()
