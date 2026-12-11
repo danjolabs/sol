@@ -46,6 +46,10 @@ pub struct ToolSettings {
     /// Off: out of its panel, or its window stays hidden.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub enabled: Option<bool>,
+    /// Whether its panel or window takes the keyboard when it shows this tool.
+    /// Off (the default): the app underneath keeps it until you click in.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub focus: Option<bool>,
     /// `popup`: in its place's panel, on top of other apps. `normal`: a window
     /// of its own, with a taskbar button. Applied on restart.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -182,7 +186,7 @@ mod tests {
     #[test]
     fn reads_tool_settings() {
         let file: SettingsFile = serde_json::from_str(
-            r#"{ "tools": { "scratchpad": { "kind": "normal", "place": "right", "hotkey": "Ctrl+Alt+S" },
+            r#"{ "tools": { "scratchpad": { "kind": "normal", "place": "right", "hotkey": "Ctrl+Alt+S", "focus": true },
                             "browser": { "enabled": false } } }"#,
         )
         .unwrap();
@@ -191,6 +195,8 @@ mod tests {
         assert_eq!(scratchpad.place, Some(Place::Right));
         assert_eq!(scratchpad.hotkey.as_deref(), Some("Ctrl+Alt+S"));
         assert_eq!(scratchpad.enabled, None);
+        assert_eq!(scratchpad.focus, Some(true));
+        assert_eq!(file.tools["browser"].focus, None);
         assert_eq!(file.tools["browser"].enabled, Some(false));
     }
 
@@ -207,12 +213,18 @@ mod tests {
         file.tool_places.insert("scratchpad".into(), Place::Right);
         file.tools.insert(
             "scratchpad".into(),
-            ToolSettings { enabled: Some(true), kind: Some(Kind::Popup), place: Some(Place::Right), hotkey: None },
+            ToolSettings {
+                enabled: Some(true),
+                focus: Some(false),
+                kind: Some(Kind::Popup),
+                place: Some(Place::Right),
+                hotkey: None,
+            },
         );
         let text = serde_json::to_string(&file).unwrap();
         assert!(!text.contains("plugin_places"));
         assert!(!text.contains("tool_places"));
-        assert!(text.contains(r#""tools":{"scratchpad":{"enabled":true,"kind":"popup","place":"right"}}"#), "{text}");
+        assert!(text.contains(r#""tools":{"scratchpad":{"enabled":true,"focus":false,"kind":"popup","place":"right"}}"#), "{text}");
     }
 
     #[test]

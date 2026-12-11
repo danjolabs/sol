@@ -107,6 +107,8 @@ fn parse(host: &Host, path: &str) -> Result<Vec<Command>, String> {
                     return Err(format!("tool `{id}` has its own window, not a panel"));
                 }
                 ["activate"] => vec![Command::Activate(id)],
+                ["focus", "on"] => vec![Command::SetToolFocus(id, true)],
+                ["focus", "off"] => vec![Command::SetToolFocus(id, false)],
                 ["on"] => vec![Command::SetTool(id, true)],
                 ["off"] => vec![Command::SetTool(id, false)],
                 ["place", which] => {

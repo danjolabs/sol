@@ -158,9 +158,7 @@ pub fn tool() -> Tool {
             place: Place::Top,
             // A short bar.
             places: &[Place::Top, Place::Bottom],
-            // Glanced at; the keyboard stays with the app underneath.
             kind: Kind::Popup,
-            needs_focus: false,
         },
         view: Box::new(move |_, cx| Rc::new(cx.new(|cx| PomodoroView::new(view_timer.clone(), false, cx)))),
         page: Some(Page {

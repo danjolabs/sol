@@ -292,7 +292,7 @@ fn tool_row(state: &Shared, t: &ToolInfo) -> AnyElement {
         Kind::Popup => "In a panel",
         Kind::Normal => "Own window, opening at the place picked",
     };
-    let focus = if t.needs_focus { "takes the keyboard" } else { "leaves the keyboard to the app underneath" };
+    let focus = if t.takes_focus { "takes the keyboard" } else { "leaves the keyboard to the app underneath" };
     let hotkey = match (&t.hotkey, &t.hotkey_error) {
         (Some(chord), _) => format!("; {chord}"),
         (None, Some(error)) => format!("; no hotkey: {error}"),
@@ -312,6 +312,12 @@ fn tool_row(state: &Shared, t: &ToolInfo) -> AnyElement {
         .gap(px(12.))
         .items_center()
         .child(places)
+        .child(segment(
+            format!("focus-{}", t.id),
+            "Focus",
+            t.takes_focus,
+            send(state, Command::SetToolFocus(t.id.clone(), !t.takes_focus)),
+        ))
         .child(toggle(format!("tool-{}", t.id), t.enabled, send(state, Command::SetTool(t.id.clone(), !t.enabled))))
         .into_any_element();
     setting_row(&t.name, &detail, control, t.hotkey_error.is_some())

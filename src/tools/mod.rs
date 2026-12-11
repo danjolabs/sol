@@ -24,8 +24,6 @@ pub struct Entry {
     pub places: &'static [Place],
     /// How it shows until settings change it.
     pub kind: Kind,
-    /// Whether its panel or window takes keyboard focus when it shows this tool.
-    pub needs_focus: bool,
 }
 
 /// A tool's view in a panel.

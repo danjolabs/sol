@@ -182,7 +182,7 @@ pub struct ToolInfo {
     /// As read at start: changing it takes a restart.
     pub kind: Kind,
     /// Whether its panel or window takes keyboard focus when it shows this tool.
-    pub needs_focus: bool,
+    pub takes_focus: bool,
     pub enabled: bool,
     /// Its view is in its panel or window.
     pub loaded: bool,
@@ -206,7 +206,7 @@ impl ToolInfo {
             place: entry.place,
             places: entry.places.to_vec(),
             kind: entry.kind,
-            needs_focus: entry.needs_focus,
+            takes_focus: false,
             enabled: true,
             loaded: false,
             hwnd: None,
@@ -221,8 +221,6 @@ impl ToolInfo {
 #[derive(Clone, Debug)]
 pub struct Previous {
     pub hwnd: NativeHandle,
-    /// Whether the panel took the foreground from it (false for no-focus tools).
-    pub took_focus: bool,
     /// When `hwnd` is another panel: what that one was summoned over, used if
     /// that panel is hidden by the time this one is dismissed.
     pub fallback: Option<Box<Previous>>,
@@ -365,6 +363,8 @@ pub enum Command {
         margin_y: f32,
     },
     SetHideFromCapture(bool),
+    /// Whether a tool's panel or window takes the keyboard from the next time it shows.
+    SetToolFocus(String, bool),
     /// Shows a tool: its panel with it active, or its window.
     ShowTool(String),
     HideTool(String),
@@ -461,6 +461,9 @@ impl SolState {
             if let Some(on) = enabled {
                 p.enabled = on;
             }
+            if let Some(focus) = own.focus {
+                p.takes_focus = focus;
+            }
             if let Some(kind) = own.kind {
                 p.kind = kind;
             }
@@ -486,6 +489,7 @@ impl SolState {
                 t.id.clone(),
                 ToolSettings {
                     enabled: Some(t.enabled),
+                    focus: Some(t.takes_focus),
                     kind: Some(t.kind),
                     place: Some(t.place),
                     hotkey: t.hotkey_setting.clone(),
@@ -544,8 +548,8 @@ impl SolState {
         self.tools.iter().filter(move |p| p.kind == Kind::Popup && p.place == place && p.enabled && p.loaded)
     }
 
-    pub fn active_needs_focus(&self, place: Place) -> bool {
-        self.tool(&self.panel(place).active).is_none_or(|p| p.needs_focus)
+    pub fn active_takes_focus(&self, place: Place) -> bool {
+        self.tool(&self.panel(place).active).is_some_and(|p| p.takes_focus)
     }
 
     /// What the control pipe replies with.
@@ -561,7 +565,7 @@ impl SolState {
                 "place": p.place.as_str(),
                 "places": p.places.iter().map(|p| p.as_str()).collect::<Vec<_>>(),
                 "kind": p.kind.as_str(),
-                "needs_focus": p.needs_focus,
+                "takes_focus": p.takes_focus,
                 "enabled": p.enabled,
                 "loaded": p.loaded,
                 "hotkey": p.hotkey,
@@ -1205,6 +1209,13 @@ impl Host {
                 // The border depends on whether the panel is flush with the edges.
                 self.panel(place).root.update(cx, |_, cx| cx.notify());
             }
+            Command::SetToolFocus(id, on) => {
+                let mut s = self.state.borrow_mut();
+                let Some(tool) = s.tool_mut(&id) else { return };
+                tool.takes_focus = on;
+                s.save_settings();
+                s.revision.bump();
+            }
             Command::SetHideFromCapture(on) => {
                 let mut s = self.state.borrow_mut();
                 s.hide_from_capture = on;
@@ -1294,7 +1305,7 @@ impl Host {
                 self.handle(Command::Activate(id.to_string()), cx);
                 self.summon(info.place, cx);
             }
-            Kind::Normal => self.show_tool_window(id, info.needs_focus, cx),
+            Kind::Normal => self.show_tool_window(id, info.takes_focus, cx),
         }
     }
 
@@ -1333,7 +1344,7 @@ impl Host {
             Kind::Normal => info.hwnd.is_some_and(|hwnd| {
                 win::is_visible(hwnd)
                     && !win::is_minimized(hwnd)
-                    && (!info.needs_focus || win::foreground() == Some(hwnd))
+                    && (!info.takes_focus || win::foreground() == Some(hwnd))
             }),
         };
         if showing {
@@ -1367,7 +1378,7 @@ impl Host {
 
     /// Shows a panel over the current app.
     fn summon(&self, place: Place, cx: &mut App) {
-        let (hwnd, others, needs_focus) = {
+        let (hwnd, others, takes_focus) = {
             let s = self.state.borrow();
             let p = s.panel(place);
             if p.shown {
@@ -1385,7 +1396,7 @@ impl Host {
                 return;
             }
             let others: Vec<Panel> = s.panels.iter().filter(|o| o.place != place && o.shown).cloned().collect();
-            (hwnd, others, s.active_needs_focus(place))
+            (hwnd, others, s.active_takes_focus(place))
         };
         self.sync_tools(cx);
         let previous = match win::foreground() {
@@ -1394,7 +1405,7 @@ impl Host {
                 // Summoned over another panel: remember what *it* was summoned
                 // over, in case it is gone when this one is dismissed.
                 let fallback = others.into_iter().find(|o| o.hwnd == Some(fg)).and_then(|o| o.previous).map(Box::new);
-                Some(Previous { hwnd: fg, took_focus: needs_focus, fallback })
+                Some(Previous { hwnd: fg, fallback })
             }
             None => None,
         };
@@ -1406,14 +1417,14 @@ impl Host {
             p.apply_dock();
             s.revision.bump();
         }
-        win::show(hwnd, needs_focus);
+        win::show(hwnd, takes_focus);
         self.focus_active(place, cx);
         self.redraw(place, cx);
     }
 
     /// Gives a panel's active tool the keyboard (what its view names), if it takes it.
     pub fn focus_active(&self, place: Place, cx: &mut App) {
-        if !self.state.borrow().active_needs_focus(place) {
+        if !self.state.borrow().active_takes_focus(place) {
             return;
         }
         let panel = self.panel(place);
@@ -1452,7 +1463,7 @@ impl Host {
             target
         };
         let can_take = |p: &Previous| win::is_window(p.hwnd) && win::is_visible(p.hwnd) && !win::is_minimized(p.hwnd);
-        if let Some(p) = target.filter(|p| had_focus && p.took_focus && can_take(p)) {
+        if let Some(p) = target.filter(|p| had_focus && can_take(p)) {
             win::bring_to_front(p.hwnd);
         }
         {

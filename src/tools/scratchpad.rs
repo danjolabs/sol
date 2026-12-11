@@ -32,7 +32,6 @@ pub fn tool() -> Tool {
             // A note wants the full height.
             places: &[Place::Left, Place::Right],
             kind: Kind::Popup,
-            needs_focus: true,
         },
         view: Box::new(move |window, cx| {
             Rc::new(cx.new(|cx| Scratchpad::new(view_store.clone(), false, window, cx)))
