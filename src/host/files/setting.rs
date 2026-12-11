@@ -5,6 +5,7 @@ use std::{collections::BTreeMap, path::Path};
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
 
 use crate::host::{WindowType, Place};
 
@@ -62,6 +63,9 @@ pub struct ToolSettings {
     /// (a `popup` tool still comes with its panel's). Edited here, applied on restart.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub hotkey: Option<String>,
+    /// The tool's own settings: any other key.
+    #[serde(flatten)]
+    pub own: Map<String, Value>,
 }
 
 fn on() -> bool {
@@ -157,11 +161,24 @@ impl SettingsFile {
         std::fs::write(path, serde_json::to_string_pretty(&self)?)
     }
 
-    /// Writes `settings.schema.json` into `dir`.
-    pub fn write_schema(dir: &Path) -> std::io::Result<()> {
+    /// Writes `settings.schema.json` into `dir`, with each tool's own keys
+    /// (`tools`: tool id and the schema of each key) under its id.
+    pub fn write_schema(dir: &Path, tools: &[(&str, &Value)]) -> std::io::Result<()> {
         std::fs::create_dir_all(dir)?;
-        let schema = schemars::schema_for!(SettingsFile);
-        std::fs::write(dir.join(SCHEMA_FILE), serde_json::to_string_pretty(&schema)?)
+        std::fs::write(dir.join(SCHEMA_FILE), serde_json::to_string_pretty(&Self::schema(tools))?)
+    }
+
+    fn schema(tools: &[(&str, &Value)]) -> Value {
+        let mut schema = serde_json::to_value(schemars::schema_for!(SettingsFile)).expect("a schema is JSON");
+        if let Some(by_id) = schema.pointer_mut("/properties/tools").and_then(Value::as_object_mut) {
+            let properties = by_id.entry("properties").or_insert_with(|| Value::Object(Map::new()));
+            for (id, keys) in tools {
+                properties[*id] = serde_json::json!({
+                    "allOf": [{ "$ref": "#/$defs/ToolSettings" }, { "type": "object", "properties": keys }]
+                });
+            }
+        }
+        schema
     }
 }
 
@@ -218,6 +235,7 @@ mod tests {
         file.tools.insert(
             "scratchpad".into(),
             ToolSettings {
+                own: Map::new(),
                 enabled: Some(true),
                 focus: Some(false),
                 window_type: Some(WindowType::Popup),
@@ -239,5 +257,24 @@ mod tests {
         }
         assert!(!schema.contains("plugin_places"));
         assert!(!schema.contains("tool_places"));
+    }
+
+    #[test]
+    fn keeps_a_tools_own_keys_beside_sols() {
+        let file: SettingsFile =
+            serde_json::from_str(r#"{ "tools": { "pomodoro": { "window_type": "popup", "work_minutes": 30 } } }"#).unwrap();
+        let pomodoro = &file.tools["pomodoro"];
+        assert_eq!(pomodoro.window_type, Some(WindowType::Popup));
+        assert_eq!(pomodoro.own["work_minutes"], 30);
+        assert!(!pomodoro.own.contains_key("window_type"));
+        let text = serde_json::to_string(&file).unwrap();
+        assert!(text.contains(r#""work_minutes":30"#), "{text}");
+    }
+
+    #[test]
+    fn schema_has_each_tools_own_keys() {
+        let keys = serde_json::json!({ "work_minutes": { "type": "integer" } });
+        let schema = SettingsFile::schema(&[("pomodoro", &keys)]);
+        assert_eq!(schema["properties"]["tools"]["properties"]["pomodoro"]["allOf"][1]["properties"], keys);
     }
 }

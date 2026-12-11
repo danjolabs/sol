@@ -14,8 +14,15 @@ use gpui_kit::{
     prelude::FluentBuilder as _, px, relative, rgb,
 };
 
-use super::{Entry, Page, Tool, ToolView};
-use crate::{host::{WindowType, Place}, native, revision::Revision};
+use serde_json::{Map, Value, json};
+
+use super::{Entry, OwnSettings, Page, Tool, ToolView};
+use crate::{
+    host::{Place, WindowType},
+    native,
+    revision::Revision,
+    ui::{Steps, setting_row, stepper, toggle},
+};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Phase {
@@ -49,16 +56,100 @@ struct Config {
     short_break: Duration,
     long_break: Duration,
     rounds_before_long: u32,
+    chime: bool,
 }
 
 impl Default for Config {
     fn default() -> Self {
-        Self {
-            work: Duration::from_secs(25 * 60),
-            short_break: Duration::from_secs(5 * 60),
-            long_break: Duration::from_secs(15 * 60),
-            rounds_before_long: 4,
+        let mut config = Self {
+            work: Duration::ZERO,
+            short_break: Duration::ZERO,
+            long_break: Duration::ZERO,
+            rounds_before_long: 0,
+            chime: true,
+        };
+        for number in NUMBERS {
+            config.set(number, number.default);
         }
+        config
+    }
+}
+
+/// One of the pomodoro's number settings: its key in `settings.json`, its
+/// name in Settings, and its range, step and default.
+#[derive(Clone, Copy)]
+struct Number {
+    key: &'static str,
+    name: &'static str,
+    min: u32,
+    max: u32,
+    step: u32,
+    default: u32,
+}
+
+const NUMBERS: [Number; 4] = [
+    Number { key: "work_minutes", name: "Focus (minutes)", min: 5, max: 90, step: 5, default: 25 },
+    Number { key: "short_break_minutes", name: "Short break (minutes)", min: 1, max: 30, step: 1, default: 5 },
+    Number { key: "long_break_minutes", name: "Long break (minutes)", min: 5, max: 60, step: 5, default: 15 },
+    Number { key: "rounds_before_long_break", name: "Rounds before a long break", min: 2, max: 8, step: 1, default: 4 },
+];
+
+const CHIME_KEY: &str = "chime";
+
+impl Config {
+    fn get(&self, number: Number) -> u32 {
+        let minutes = |d: Duration| (d.as_secs() / 60) as u32;
+        match number.key {
+            "work_minutes" => minutes(self.work),
+            "short_break_minutes" => minutes(self.short_break),
+            "long_break_minutes" => minutes(self.long_break),
+            _ => self.rounds_before_long,
+        }
+    }
+
+    fn set(&mut self, number: Number, value: u32) {
+        let value = value.clamp(number.min, number.max);
+        let minutes = Duration::from_secs(u64::from(value) * 60);
+        match number.key {
+            "work_minutes" => self.work = minutes,
+            "short_break_minutes" => self.short_break = minutes,
+            "long_break_minutes" => self.long_break = minutes,
+            _ => self.rounds_before_long = value,
+        }
+    }
+
+    fn load(&mut self, values: &Map<String, Value>) {
+        for number in NUMBERS {
+            if let Some(value) = values.get(number.key).and_then(Value::as_u64) {
+                self.set(number, u32::try_from(value).unwrap_or(u32::MAX));
+            }
+        }
+        if let Some(chime) = values.get(CHIME_KEY).and_then(Value::as_bool) {
+            self.chime = chime;
+        }
+    }
+
+    fn values(&self) -> Map<String, Value> {
+        let mut values: Map<String, Value> = NUMBERS.iter().map(|&n| (n.key.to_string(), json!(self.get(n)))).collect();
+        values.insert(CHIME_KEY.into(), json!(self.chime));
+        values
+    }
+
+    fn schema() -> Value {
+        let mut keys: Map<String, Value> = NUMBERS
+            .iter()
+            .map(|n| {
+                let schema = json!({
+                    "type": "integer", "minimum": n.min, "maximum": n.max, "default": n.default, "description": n.name
+                });
+                (n.key.to_string(), schema)
+            })
+            .collect();
+        keys.insert(
+            CHIME_KEY.into(),
+            json!({ "type": "boolean", "default": true, "description": "Chime when a phase ends" }),
+        );
+        Value::Object(keys)
     }
 }
 
@@ -127,6 +218,15 @@ impl Pomodoro {
         *self = Self::new(self.config.clone());
     }
 
+    /// Takes new durations; a phase not started yet gets its new length.
+    fn set_config(&mut self, config: Config) {
+        let untouched = matches!(self.clock, Clock::Paused(left) if left == self.duration(self.phase));
+        self.config = config;
+        if untouched {
+            self.clock = Clock::Paused(self.duration(self.phase));
+        }
+    }
+
     /// Returns true when a phase just ended.
     fn poll(&mut self) -> bool {
         if self.is_running() && self.remaining().is_zero() {
@@ -151,6 +251,9 @@ pub fn tool() -> Tool {
         Rc::new(RefCell::new(Timer { pomodoro: Pomodoro::new(Config::default()), revision: Arc::default() }));
     let view_timer = timer.clone();
     let page_timer = timer.clone();
+    let changed: Arc<Revision> = Arc::default();
+    let (load_timer, values_timer, settings_timer, settings_changed) =
+        (timer.clone(), timer.clone(), timer.clone(), changed.clone());
     Tool {
         entry: Entry {
             id: "pomodoro",
@@ -168,6 +271,20 @@ pub fn tool() -> Tool {
         start: Some(Box::new(move |cx| spawn_clock(timer, cx))),
         save: None,
         state: None,
+        settings: Some(OwnSettings {
+            load: Box::new(move |values| {
+                let mut timer = load_timer.borrow_mut();
+                let mut config = timer.pomodoro.config.clone();
+                config.load(values);
+                timer.pomodoro.set_config(config);
+            }),
+            values: Box::new(move || values_timer.borrow().pomodoro.config.values()),
+            schema: Config::schema(),
+            changed,
+            view: Box::new(move |_, cx| {
+                cx.new(|cx| PomodoroSettings::new(settings_timer.clone(), settings_changed.clone(), cx)).into()
+            }),
+        }),
     }
 }
 
@@ -180,7 +297,7 @@ fn spawn_clock(shared: Shared, cx: &mut App) {
             cx.background_executor().timer(Duration::from_millis(100)).await;
             let mut timer = shared.borrow_mut();
             let ended = timer.pomodoro.poll();
-            if ended {
+            if ended && timer.pomodoro.config.chime {
                 native::chime();
             }
             let secs = timer.pomodoro.remaining().as_secs_f64().ceil() as u64;
@@ -293,5 +410,75 @@ impl ToolView for gpui_kit::Entity<PomodoroView> {
 
     fn focus(&self, window: &mut Window, cx: &mut App) {
         self.read(cx).focus.clone().focus(window, cx);
+    }
+}
+
+/// The pomodoro's own rows in Settings: durations, rounds and the chime.
+pub struct PomodoroSettings {
+    timer: Shared,
+    changed: Arc<Revision>,
+}
+
+impl PomodoroSettings {
+    fn new(timer: Shared, changed: Arc<Revision>, cx: &mut Context<Self>) -> Self {
+        let revision = timer.borrow().revision.clone();
+        cx.spawn(async move |this, cx| {
+            let mut seen = revision.get();
+            loop {
+                seen = revision.changed(seen).await;
+                if this.update(cx, |_, cx| cx.notify()).is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
+        Self { timer, changed }
+    }
+
+    /// Changes the timer's settings, redraws its views and has them saved.
+    fn change(timer: &Shared, changed: &Revision, f: impl FnOnce(&mut Config)) {
+        let mut timer = timer.borrow_mut();
+        let mut config = timer.pomodoro.config.clone();
+        f(&mut config);
+        timer.pomodoro.set_config(config);
+        timer.revision.bump();
+        changed.bump();
+    }
+}
+
+impl Render for PomodoroSettings {
+    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+        let config = self.timer.borrow().pomodoro.config.clone();
+        let mut rows: Vec<_> = NUMBERS
+            .iter()
+            .map(|&number| {
+                let (timer, changed) = (self.timer.clone(), self.changed.clone());
+                let steps = Steps {
+                    min: number.min as f32,
+                    max: number.max as f32,
+                    step: number.step as f32,
+                    reset: number.default as f32,
+                };
+                let control = stepper(
+                    format!("pomodoro-{}", number.key),
+                    config.get(number) as f32,
+                    steps,
+                    Rc::new(move |value, _| {
+                        Self::change(&timer, &changed, |config| config.set(number, value.round() as u32))
+                    }),
+                );
+                setting_row(number.name, None, control, false)
+            })
+            .collect();
+        let (timer, changed) = (self.timer.clone(), self.changed.clone());
+        rows.push(setting_row(
+            "Chime when a phase ends",
+            None,
+            toggle("pomodoro-chime".into(), config.chime, move |_, _, _| {
+                Self::change(&timer, &changed, |config| config.chime = !config.chime)
+            }),
+            false,
+        ));
+        div().flex().flex_col().children(rows)
     }
 }

@@ -1,14 +1,17 @@
 //! Sol's tools. Each hands the host a [`Tool`]; the host places its views and
 //! doesn't know what is inside.
 
-use std::rc::Rc;
+use std::{rc::Rc, sync::Arc};
 
 use std::collections::BTreeMap;
 
 use gpui_kit::{AnyView, App, Window};
-use serde_json::Value;
+use serde_json::{Map, Value};
 
-use crate::host::{WindowType, Place};
+use crate::{
+    host::{Place, WindowType},
+    revision::Revision,
+};
 
 pub mod browser;
 pub mod pomodoro;
@@ -44,6 +47,24 @@ pub type Start = Box<dyn FnOnce(&mut App)>;
 /// Writes a tool's data to disk if it changed.
 pub type Save = Box<dyn Fn() -> anyhow::Result<()>>;
 
+/// Takes a tool's own settings as `settings.json` holds them.
+pub type LoadSettings = Box<dyn Fn(&Map<String, Value>)>;
+
+/// A tool's own settings, kept in `settings.json` under its id beside Sol's
+/// keys for it.
+pub struct OwnSettings {
+    /// Takes what `settings.json` holds, once, as Sol starts.
+    pub load: LoadSettings,
+    /// What to write.
+    pub values: Box<dyn Fn() -> Map<String, Value>>,
+    /// JSON schema of each key, by key, for `settings.schema.json`.
+    pub schema: Value,
+    /// Bumped when a value changes, so Sol writes the file.
+    pub changed: Arc<Revision>,
+    /// Its rows in Settings, under Sol's.
+    pub view: PageFactory,
+}
+
 /// A tool's part of `state.json`.
 pub type State = Box<dyn Fn() -> Value>;
 
@@ -74,6 +95,7 @@ pub struct Tool {
     pub save: Option<Save>,
     /// Its part of `state.json`, handed back to it at the next start.
     pub state: Option<State>,
+    pub settings: Option<OwnSettings>,
 }
 
 /// Every tool, in list order, each with its part of the last `state.json`.

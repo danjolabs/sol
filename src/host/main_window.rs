@@ -36,7 +36,11 @@ impl MainView {
             })
             .collect();
         // Last: the nav pins it to the bottom.
-        let settings = cx.new(|cx| SettingsView::new(state.clone(), cx));
+        let own_settings = tools
+            .iter()
+            .filter_map(|tool| Some((tool.entry.id.to_string(), (tool.settings.as_ref()?.view)(window, cx))))
+            .collect();
+        let settings = cx.new(|cx| SettingsView::new(state.clone(), own_settings, cx));
         pages.push(PageEntry { id: "settings", label: "Settings", view: settings.into() });
 
         // Asked for a page while open (tray → Settings).

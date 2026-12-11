@@ -2,10 +2,10 @@
 //! the picked section. Every change is a `Command` for the host, which applies
 //! and saves it.
 
-use std::rc::Rc;
+use std::{collections::HashMap, rc::Rc};
 
 use gpui_kit::{
-    AnyElement, App, ClickEvent, Context, FocusHandle, FontWeight, KeyDownEvent, Modifiers,
+    AnyElement, AnyView, App, ClickEvent, Context, FocusHandle, FontWeight, KeyDownEvent, Modifiers,
     ModifiersChangedEvent, Subscription, InteractiveElement as _, IntoElement, ParentElement as _,
     Render, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _,
     px, rgb, rgba,
@@ -54,10 +54,12 @@ pub struct SettingsView {
     recorder: FocusHandle,
     /// Ends a recording when the recorder loses focus.
     blur: Option<Subscription>,
+    /// The tools' own settings rows, by tool id.
+    own_settings: HashMap<String, AnyView>,
 }
 
 impl SettingsView {
-    pub fn new(state: Shared, cx: &mut Context<Self>) -> Self {
+    pub fn new(state: Shared, own_settings: HashMap<String, AnyView>, cx: &mut Context<Self>) -> Self {
         let revision = state.borrow().revision.clone();
         cx.spawn(async move |this, cx| {
             let mut seen = revision.get();
@@ -77,6 +79,7 @@ impl SettingsView {
             held: Modifiers::default(),
             recorder: cx.focus_handle(),
             blur: None,
+            own_settings,
         }
     }
 
@@ -394,6 +397,10 @@ impl SettingsView {
             [
                 (tool.window_type_setting != tool.window_type).then(|| restart_banner(&self.state, tool)),
                 Some(group(Some("In Sol"), None, tool_rows(&self.state, tool, self.tool_hotkey_row(tool, cx))).into_any_element()),
+                self.own_settings.get(id).map(|view| {
+                    let title = format!("{}'s own", tool.name);
+                    group(Some(&title), None, vec![view.clone().into_any_element()]).into_any_element()
+                }),
             ]
             .into_iter()
             .flatten()

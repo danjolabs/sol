@@ -432,6 +432,8 @@ pub struct SolState {
     /// The `normal` tools' windows, by tool id: as `state.json` had them, then
     /// as they are once shown.
     pub windows: BTreeMap<String, WindowState>,
+    /// Each tool's own settings, by tool id, as `settings.json` writes them.
+    own_settings: BTreeMap<String, serde_json::Map<String, Value>>,
     /// The main window should switch to this page: (request id, page). The id
     /// goes up on every request so the main window can tell a new one from an old one.
     pub page_request: (u64, String),
@@ -466,6 +468,7 @@ impl SolState {
             panels: Place::ALL.map(Panel::new),
             hide_from_capture: true,
             windows,
+            own_settings: BTreeMap::new(),
             page_request: (0, String::new()),
             log: VecDeque::new(),
             commands: VecDeque::new(),
@@ -473,6 +476,16 @@ impl SolState {
             command_signal: Arc::default(),
         };
         state.load_settings();
+        let schemas: Vec<(&str, &Value)> =
+            tools.iter().filter_map(|t| Some((t.entry.id, &t.settings.as_ref()?.schema))).collect();
+        if let Err(error) = SettingsFile::write_schema(&data_dir(), &schemas) {
+            state.log(format!("settings schema not written: {error}"));
+        }
+        for tool in tools {
+            if let Some(settings) = &tool.settings {
+                (settings.load)(state.own_settings.get(tool.entry.id).unwrap_or(&serde_json::Map::new()));
+            }
+        }
         for tool in &mut state.tools {
             tool.pinned = state.windows.get(&tool.id).is_some_and(|w| w.pinned);
         }
@@ -486,9 +499,6 @@ impl SolState {
 
     /// Panels, hotkeys and tool places from `settings.json`.
     fn load_settings(&mut self) {
-        if let Err(error) = SettingsFile::write_schema(&data_dir()) {
-            self.log(format!("settings schema not written: {error}"));
-        }
         let saved = match SettingsFile::read(&settings_path()) {
             Ok(Some(saved)) => saved,
             Ok(None) => return,
@@ -524,6 +534,7 @@ impl SolState {
                 p.window_type_setting = window_type;
             }
             p.hotkey_setting = own.hotkey;
+            self.own_settings.insert(p.id.clone(), own.own);
         }
         self.fix_places();
     }
@@ -549,6 +560,7 @@ impl SolState {
                     window_type: Some(t.window_type_setting),
                     place: Some(t.place),
                     hotkey: t.hotkey_setting.clone(),
+                    own: self.own_settings.get(&t.id).cloned().unwrap_or_default(),
                 },
             );
         }
@@ -862,6 +874,7 @@ fn finish_start(
         spawn_hotkey_loop(host.clone(), hotkey.clone(), Command::ToggleTool(id.clone()), cx);
     }
     spawn_command_loop(host.clone(), cx);
+    spawn_settings_loops(host.clone(), cx);
     spawn_tray_loop(host.clone(), tray, cx);
     spawn_sync(host.clone(), cx);
 
@@ -1642,6 +1655,27 @@ fn spawn_hotkey_loop(host: Rc<Host>, hotkey: Arc<Hotkey>, command: Command, cx: 
         }
     })
     .detach();
+}
+
+/// Writes `settings.json` when a tool's own settings change.
+fn spawn_settings_loops(host: Rc<Host>, cx: &mut App) {
+    for (index, tool) in host.tools.iter().enumerate() {
+        let Some(settings) = &tool.settings else { continue };
+        let changed = settings.changed.clone();
+        let host = host.clone();
+        cx.spawn(async move |_| {
+            let mut seen = changed.get();
+            loop {
+                seen = changed.changed(seen).await;
+                let tool = &host.tools[index];
+                let Some(settings) = &tool.settings else { break };
+                let mut s = host.state.borrow_mut();
+                s.own_settings.insert(tool.entry.id.to_string(), (settings.values)());
+                s.save_settings();
+            }
+        })
+        .detach();
+    }
 }
 
 /// Runs what was picked from the tray icon.
