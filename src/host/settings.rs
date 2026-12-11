@@ -1,6 +1,8 @@
 //! Settings (PRD H6): each tool on or off and where it goes among the places
 //! it allows; each panel on or off, its size and margins, its hotkey
-//! (read-only here: set in settings.json, applied on restart). Every change
+//! (read-only here: set in settings.json, applied on restart). The panels
+//! share one section: pick one on a small map of the screen, and its
+//! settings show beside it. Every change
 //! is a `Command`, so the host applies it and saves `%APPDATA%\sol\settings.json`.
 
 use std::rc::Rc;
@@ -15,6 +17,8 @@ use super::{Command, Panel, Place, Shared, ToolInfo, theme};
 
 pub struct SettingsView {
     state: Shared,
+    /// The panel whose settings show in the Panels section.
+    panel: Place,
 }
 
 impl SettingsView {
@@ -30,7 +34,7 @@ impl SettingsView {
             }
         })
         .detach();
-        Self { state }
+        Self { state, panel: Place::Left }
     }
 }
 
@@ -41,12 +45,13 @@ fn send(state: &Shared, command: Command) -> impl Fn(&ClickEvent, &mut Window, &
 }
 
 impl Render for SettingsView {
-    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let (tools, panels) = {
             let s = self.state.borrow();
             (s.tools.clone(), s.panels.clone())
         };
         let state = &self.state;
+        let panel = &panels[self.panel.index()];
         div()
             .id("settings-page")
             .size_full()
@@ -61,7 +66,43 @@ impl Render for SettingsView {
                 Some("Off takes a tool out of its panel. Greyed-out places are ones the tool doesn't allow."),
                 tools.iter().map(|t| tool_row(state, t)).collect(),
             ))
-            .children(panels.iter().map(|p| group(p.place.label_title(), None, panel_rows(state, p))))
+            .child(group(
+                "Panels",
+                Some("Pick a panel on the screen to change it. Dimmed: turned off."),
+                vec![
+                    div()
+                        .p(px(12.))
+                        .flex()
+                        .gap(px(20.))
+                        .items_start()
+                        .child(self.panel_map(&panels, cx))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .max_w(px(560.))
+                                .flex()
+                                .flex_col()
+                                .child(
+                                    div()
+                                        .pb(px(4.))
+                                        .text_size(px(13.))
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .child(panel.place.label_title()),
+                                )
+                                .child(
+                                    div()
+                                        .flex()
+                                        .flex_col()
+                                        .rounded(px(8.))
+                                        .border_1()
+                                        .border_color(rgb(theme::BORDER))
+                                        .children(panel_rows(state, panel)),
+                                ),
+                        )
+                        .into_any_element(),
+                ],
+            ))
             .child(group(
                 "Sol",
                 None,
@@ -87,6 +128,48 @@ impl Render for SettingsView {
                     false,
                 )],
             ))
+    }
+}
+
+impl SettingsView {
+    /// The screen as a square with a button on each edge where a panel sits:
+    /// sidebars full height, center bars short and centered.
+    fn panel_map(&self, panels: &[Panel], cx: &mut Context<Self>) -> impl IntoElement {
+        const SIZE: f32 = 120.;
+        const INSET: f32 = 6.;
+        const THICK: f32 = 18.;
+        div()
+            .relative()
+            .flex_none()
+            .size(px(SIZE))
+            .rounded(px(8.))
+            .border_1()
+            .border_color(rgb(theme::BORDER))
+            .bg(rgb(theme::BACKGROUND))
+            .children(Place::ALL.map(|place| {
+                let on = place == self.panel;
+                let enabled = panels[place.index()].enabled;
+                let button = div()
+                    .id(SharedString::from(format!("panel-map-{}", place.as_str())))
+                    .absolute()
+                    .rounded(px(4.))
+                    .bg(rgb(if on { theme::SOLID } else { theme::RAISED }))
+                    .when(!enabled, |el| el.opacity(0.4))
+                    .when(!on, |el| el.hover(|style| style.bg(rgb(theme::BORDER))))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.panel = place;
+                        cx.notify();
+                    }));
+                let edge = px(INSET);
+                // Center bars stop short of the sidebars.
+                let span = px(INSET + THICK + 6.);
+                match place {
+                    Place::Left => button.left(edge).top(edge).bottom(edge).w(px(THICK)),
+                    Place::Right => button.right(edge).top(edge).bottom(edge).w(px(THICK)),
+                    Place::Top => button.top(edge).left(span).right(span).h(px(THICK)),
+                    Place::Bottom => button.bottom(edge).left(span).right(span).h(px(THICK)),
+                }
+            }))
     }
 }
 
