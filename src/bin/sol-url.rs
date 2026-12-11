@@ -1,7 +1,5 @@
-//! The `sol://` protocol handler (Stream Deck "Website"/"Open" actions,
-//! links, `start sol://...`). A GUI-subsystem exe, so a key press doesn't
-//! flash a console window. Forwards the URL to the running Sol over its
-//! control pipe; if none is running, starts Sol with the URL.
+//! The `sol://` URL handler: forwards the URL to the running Sol, or starts
+//! Sol with it. A GUI-subsystem exe, so opening a URL flashes no console.
 #![windows_subsystem = "windows"]
 
 #[path = "../host/control_client.rs"]

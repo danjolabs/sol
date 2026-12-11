@@ -1,9 +1,6 @@
 //! Win32 pieces: the "win" thread (global hotkeys and the tray icon, both
 //! delivered through its message loop), foreground save/restore and panel
 //! placement. Everything is a no-op (or `None`) off Windows.
-//!
-//! Why raw `RegisterHotKey` and not the `global-hotkey` crate: gpui-kit-playground
-//! `docs/sol-spike/decisions.md`.
 
 use std::{
     collections::VecDeque,
@@ -175,7 +172,7 @@ mod imp {
         let mut nid = icon_data(h);
         nid.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
         nid.uCallbackMessage = WM_TRAY;
-        // Placeholder: the stock application icon until Sol has its own.
+        // Placeholder: the stock application icon.
         nid.hIcon = unsafe { LoadIconW(std::ptr::null_mut(), IDI_APPLICATION) };
         for (slot, c) in nid.szTip.iter_mut().zip("Sol".encode_utf16()) {
             *slot = c;
@@ -445,7 +442,7 @@ mod imp {
     use super::*;
     pub fn spawn_win_thread(slots: Vec<(Vec<Chord>, Arc<Hotkey>)>, _tray: Arc<Tray>) -> Vec<Result<Chord, String>> {
         let _ = &TRAY_HWND;
-        vec![Err("global hotkeys are Windows-only for now".into()); slots.len()]
+        vec![Err("global hotkeys are Windows-only".into()); slots.len()]
     }
     pub fn remove_tray() {}
     pub fn foreground() -> Option<NativeHandle> {

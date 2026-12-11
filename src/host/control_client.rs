@@ -2,7 +2,7 @@
 //! single-instance check, and the `sol-url` protocol handler. std and
 //! windows-sys only, so the handler binary can include it with `#[path]`.
 
-/// The URL scheme (PRD H12): `sol://panel/left/toggle`.
+/// The URL scheme: `sol://panel/left/toggle`.
 pub const SCHEME: &str = "sol";
 
 /// Local only (`PIPE_REJECT_REMOTE_CLIENTS`), default security: the creating user.
@@ -17,8 +17,7 @@ pub fn is_url(arg: &str) -> bool {
 /// Sends one command (a URL or a bare path such as `panel/left/toggle`) to the
 /// running instance and returns its one-line JSON reply. Fails when no
 /// instance is running. Before sending, lets the running instance take the
-/// foreground, which is ours to give if we were just launched by a click or a
-/// Stream Deck key.
+/// foreground, which is ours to give when we were just launched by a click.
 #[cfg(windows)]
 pub fn request(command: &str) -> std::io::Result<String> {
     use std::{

@@ -1,13 +1,12 @@
 fn main() {
-    // Windows gives the main thread 1 MB. GPUI lays out and paints recursively,
-    // and unoptimized frames are large, so a debug build of the full window
-    // (sidebar, nested views, layers) overflows it. Reserve 8 MB.
+    // Windows gives the main thread 1 MB, which GPUI's recursive layout and
+    // paint overflow in a debug build.
     if std::env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc") {
         println!("cargo:rustc-link-arg-bins=/STACK:8388608");
 
-        // gpui-shell builds GPUI with `windows-manifest-provided-by-host`, so
-        // the exe brings the manifest (Common Controls v6, per-monitor DPI).
-        // Without it the process fails to start with STATUS_ENTRYPOINT_NOT_FOUND.
+        // gpui-kit builds GPUI with `windows-manifest-provided-by-host`, so the
+        // exe embeds its own manifest (Common Controls v6, per-monitor DPI);
+        // without it the process doesn't start.
         let manifest = std::path::Path::new(&std::env::var("CARGO_MANIFEST_DIR").unwrap())
             .join("resources/windows/sol.manifest.xml");
         println!("cargo:rerun-if-changed={}", manifest.display());

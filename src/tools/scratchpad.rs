@@ -1,11 +1,6 @@
-//! The scratchpad: one text, edited from two places — the side panel's editor (a
-//! gpui-base `Textarea`, the editor the spike measured at ~4–5 ms per key up
-//! to 100k lines) and the main window's Scratchpad page. Each editor hands
-//! its edits to `Store` once typing pauses, and takes the other's from it;
-//! the store owns the text and writes it to disk.
-//!
-//! Prototype storage: one file, `%APPDATA%\sol\scratchpad.md`. The jot-core
-//! workspace (one `<id>.md` per note) replaces it in PRD milestone 4.
+//! The scratchpad: one text, edited in a panel and on a page. Each editor
+//! hands its edits to `Store` once typing pauses and takes the other's from
+//! it; the store writes the text to disk.
 
 use std::{cell::RefCell, io, path::PathBuf, rc::Rc, sync::Arc, time::Duration};
 
@@ -24,8 +19,7 @@ use crate::{
 /// How long typing pauses before an editor hands its edits to the store.
 const HAND_OVER_AFTER: Duration = Duration::from_millis(250);
 
-/// The scratchpad: the side panel's editor, the main window's page, and the
-/// text on disk.
+/// The scratchpad tool.
 pub fn tool() -> Tool {
     let store = Store::open(data_dir().join("scratchpad.md"));
     let view_store = store.clone();

@@ -6,10 +6,8 @@ publish = false
 default-run = "sol"
 
 [dependencies]
-# GPUI (the Fast engine), GPUI Base (inputs, theme) and the platform. Defaults
-# to the `gpui-pre` engine, so turn defaults off to stay on GPUI Fast only.
+# Defaults to the `gpui-pre` engine; GPUI Fast only.
 gpui-kit = { version = "=0.13.0", default-features = false, features = ["gpui-fast"] }
-# The browser tool's page: WebView2 on Windows. Its `gpui-fast` must match gpui-kit's.
 gpui-webview = { version = "=0.13.0", default-features = false, features = ["gpui-fast"] }
 wry = "0.57"
 anyhow = "1"
@@ -17,7 +15,6 @@ raw-window-handle = "0.6"
 event-listener = "5"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-# settings.schema.json, for editing settings.json by hand.
 schemars = "1"
 
 [target.'cfg(windows)'.dependencies]

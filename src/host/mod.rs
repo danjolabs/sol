@@ -1,15 +1,11 @@
-//! The Sol host: four panel windows, their hotkeys, the tools in them, and
-//! summon / dismiss with focus returned to the app underneath.
+//! The Sol host: the panel windows, their hotkeys and the tools in them,
+//! summon and dismiss with focus returned to the app underneath, and the
+//! main window.
 //!
-//! Places (PRD H3): full-height **left and right side panels** and two
-//! **center panels**, top and bottom, each summoned and dismissed by its own hotkey. Plus a normal
-//! **main window** with Settings and a page per tool;
-//! closing it leaves Sol running, and `sol` / `sol://app/show` reopens it.
-//!
-//! - `panel.rs`: a panel window's root view (header, resize handles).
+//! - `panel.rs`: a panel window's root view.
 //! - `main_window.rs`, `settings.rs`, `theme.rs`: the main window and its Settings page.
+//! - `settings_file.rs`: `settings.json`.
 //! - `control.rs`, `control_client.rs`: `sol://` URLs and the control pipe.
-//! - this file: state, settings, the command queue, summon / dismiss.
 
 mod control;
 pub mod control_client;
@@ -58,13 +54,12 @@ pub struct Limits {
     pub margin_y: f32,
 }
 
-/// Phone to just past tablet portrait (768), so a web page in it gets its
-/// narrow or tablet layout. Floating beyond 32 from the edge stops reading
-/// as docked; 200 top and bottom keeps it about 630 tall on a 1080p screen.
+/// Phone to just past tablet portrait (768), so a web page gets its narrow or
+/// tablet layout.
 const SIDE_LIMITS: Limits =
     Limits { width: (400., 800.), default_width: 400., height: None, default_height: 240., margin_x: 32., margin_y: 200. };
 
-/// A bar over the app, not a second window: at most 720 × 400.
+/// A bar over the app, not a second window.
 const CENTER_LIMITS: Limits = Limits {
     width: (480., 720.),
     default_width: 600.,
@@ -139,7 +134,7 @@ impl Place {
         if self.is_side() { SIDE_LIMITS } else { CENTER_LIMITS }
     }
     /// Tried in order when settings name no hotkey: vim's h, j, k, l for
-    /// left, down, up, right with Ctrl+Shift+Alt, then the spike's chords.
+    /// left, down, up, right, then fallbacks.
     fn default_hotkeys(self) -> &'static [&'static str] {
         match self {
             Place::Left => &["Ctrl+Shift+Alt+H", "Ctrl+Alt+H"],
@@ -375,7 +370,7 @@ impl SolState {
         Rc::new(RefCell::new(state))
     }
 
-    /// Panels, hotkeys and tool places from `%APPDATA%\sol\settings.json` (PRD H9).
+    /// Panels, hotkeys and tool places from `settings.json`.
     fn load_settings(&mut self) {
         if let Err(error) = SettingsFile::write_schema(&data_dir()) {
             self.log(format!("settings schema not written: {error}"));
@@ -432,7 +427,7 @@ impl SolState {
         }
     }
 
-    /// A tool whose saved place it no longer allows goes to its first allowed one.
+    /// A tool whose saved place it doesn't allow goes to its first allowed one.
     fn fix_places(&mut self) {
         for p in &mut self.tools {
             if !p.places.contains(&p.place) {
@@ -481,7 +476,7 @@ impl SolState {
         self.tool(&self.panel(place).active).is_none_or(|p| p.needs_focus)
     }
 
-    /// What the control pipe and `sol.state()` return.
+    /// What the control pipe replies with.
     pub fn snapshot(&self) -> Value {
         json!({
             "revision": self.revision.get() as f64,
@@ -559,12 +554,9 @@ fn panel_options(cx: &App) -> WindowOptions {
     }
 }
 
-/// Starts the built-in tools' Rust sides, opens the main window and the
-/// (hidden) panel windows, loads the enabled tools, registers the hotkeys, serves the control pipe and starts the
-/// loops. `startup_command` is a `sol://` URL Sol was launched with.
-///
-/// Windows open on a later turn of the loop, so everything after them waits
-/// in a task.
+/// Starts the tools, opens the main window and the hidden panel windows, then
+/// loads the enabled tools, registers the hotkeys, serves the control pipe and
+/// starts the loops. `startup_command` is a `sol://` URL Sol was launched with.
 pub fn start(
     state: Shared,
     mut tools: Vec<Tool>,
@@ -735,9 +727,8 @@ impl Host {
         &self.panels[place.index()]
     }
 
-    /// Lets every Rust tool view exchange edits with its tool's state
-    /// (e.g. the side panel's scratchpad and the store), then has each tool
-    /// write what changed to disk.
+    /// Flushes every panel view's pending edits, then has each tool write what
+    /// changed to disk.
     fn sync_tools(&self, cx: &mut App) {
         for panel in &self.panels {
             let views: Vec<_> = panel.root.read(cx).views.values().cloned().collect();
@@ -785,7 +776,7 @@ impl Host {
     }
 
     /// Re-renders a panel and forces a frame: a panel shown without focus
-    /// otherwise waits for its next invalidation (seconds, in the spike).
+    /// otherwise waits for its next invalidation.
     fn redraw(&self, place: Place, cx: &mut App) {
         let panel = self.panel(place);
         panel.root.update(cx, |_, cx| cx.notify());
@@ -1015,8 +1006,6 @@ impl Host {
             let others: Vec<Panel> = s.panels.iter().filter(|o| o.place != place && o.shown).cloned().collect();
             (hwnd, others, s.active_needs_focus(place))
         };
-        // Rust tool views show the latest state, e.g. the side panel's scratchpad
-        // shows text the main window's page changed a moment ago.
         self.sync_tools(cx);
         let previous = match win::foreground() {
             Some(fg) if fg == hwnd => None,
@@ -1109,7 +1098,7 @@ fn spawn_hotkey_loop(host: Rc<Host>, place: Place, cx: &mut App) {
     .detach();
 }
 
-/// Runs what was picked from the tray icon (PRD H4).
+/// Runs what was picked from the tray icon.
 fn spawn_tray_loop(host: Rc<Host>, tray: Arc<Tray>, cx: &mut App) {
     cx.spawn(async move |cx: &mut AsyncApp| {
         let mut seen = tray.signal.get();
@@ -1147,9 +1136,7 @@ fn spawn_command_loop(host: Rc<Host>, cx: &mut App) {
     .detach();
 }
 
-/// Keeps Rust tool views and their state in step (the side panel's scratchpad
-/// and the main window's page), and has tools write what changed to disk
-/// (PRD goal 4: on disk within ~a second).
+/// Flushes tool views' edits and has tools write what changed to disk.
 fn spawn_sync(host: Rc<Host>, cx: &mut App) {
     cx.spawn(async move |cx: &mut AsyncApp| {
         loop {

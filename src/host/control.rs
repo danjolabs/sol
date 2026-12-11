@@ -1,20 +1,7 @@
-//! External control of Sol (PRD H12): the `sol://` URL scheme
-//! (Stream Deck, scripts, links in notes) and the local pipe behind it, which
-//! also serves `sol --sol <command>` for agents.
-//!
-//! One request per connection: a line with a URL or a bare path, answered by
-//! one line of JSON, `{ ok, command, error?, state }`. Commands:
-//!
-//! - `state`: nothing, just the reply.
-//! - `panel/<left|right|top|bottom>/<toggle|show|hide|on|off>` 
-//! - `tool/<id>` or `tool/<id>/show`: make it active and show its panel.
-//! - `tool/<id>/<activate|on|off>`, `tool/<id>/place/<left|right|top|bottom>`
-//!   (only to a place the tool allows)
-//! - `app/show[/<page>]` (open the main window, or bring it to the front, e.g.
-//!   `app/show/settings`), `app/quit`
-//!
-//! Why a pipe and a separate handler exe: gpui-kit-playground
-//! `docs/sol-spike/decisions.md`, "External control".
+//! External control: the `sol://` URL scheme and the local pipe behind it,
+//! which also serves `sol --sol <command>`. One request per connection: a
+//! line with a URL or a bare path, answered by one line of JSON,
+//! `{ ok, command, error?, state }`. The commands are in `parse`.
 
 use std::{
     collections::VecDeque,

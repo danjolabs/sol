@@ -1,7 +1,5 @@
-//! Sol's main window: an app-drawn title bar over a page list and the page.
-//! Pages: one per tool that has one (the scratchpad, the pomodoro) and
-//! Settings. Closing the window leaves Sol running (in the tray); the tray
-//! icon, `sol` or `sol://app/show[/<page>]` reopens it.
+//! Sol's main window: an app-drawn title bar, the page list (a page per tool
+//! that has one, then Settings) and the page. Closing it leaves Sol running.
 
 use gpui_kit::{
     AnyElement, AnyView, AppContext as _, Context, InteractiveElement as _, IntoElement, ParentElement as _, Render,
@@ -75,8 +73,7 @@ impl MainView {
         }
     }
 
-    /// The tools' pages, scrolling if there are many, and Settings pinned
-    /// below them under a hairline. (Settings is the last of `pages`.)
+    /// The tools' pages, scrolling, and Settings (the last of `pages`) pinned below.
     fn nav(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let settings = self.pages.len() - 1;
         div()

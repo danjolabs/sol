@@ -1,5 +1,5 @@
-//! The pomodoro: a timer that ends phases on time (and chimes) with every
-//! panel hidden, and its view, in a panel and as the main window's page.
+//! The pomodoro: a timer that ends phases on time, with a chime, even with
+//! every panel hidden; and its view, in a panel and as a page.
 
 use std::{
     cell::RefCell,
@@ -145,8 +145,7 @@ struct Timer {
 
 type Shared = Rc<RefCell<Timer>>;
 
-/// The pomodoro: its view (in a panel and as a page), and the clock that
-/// ends phases on time.
+/// The pomodoro tool.
 pub fn tool() -> Tool {
     let timer: Shared =
         Rc::new(RefCell::new(Timer { pomodoro: Pomodoro::new(Config::default()), revision: Arc::default() }));

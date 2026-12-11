@@ -1,13 +1,6 @@
-//! The overlay browser: a web page (claude.ai to start with) in a panel,
-//! summoned over any app and dismissed back to it like the other tools.
-//! WebView2 on Windows, through gpui-webview (wry).
-//!
-//! - The page is made the first time its panel shows it, so a browser that is
-//!   on but never summoned doesn't start WebView2.
-//! - Sign-ins persist: the profile lives in `%APPDATA%\sol\webview`.
-//! - The last address is remembered in `%APPDATA%\sol\browser.json`.
-//! - Escape doesn't reach Sol while the page has the keyboard (WebView2 takes
-//!   it); the panel's hotkey still dismisses it.
+//! The browser: a web page in a panel (WebView2, through gpui-webview). The
+//! page is made the first time it is drawn. While it has the keyboard, Escape
+//! goes to the page, not to Sol.
 
 use std::{
     cell::{Cell, RefCell},
@@ -35,8 +28,7 @@ use crate::{
 /// Where a new browser starts.
 const HOME: &str = "https://claude.ai";
 
-/// What outlives the view (moving the browser to another panel remakes it):
-/// the address, and the WebView2 profile.
+/// What outlives the view: the address, and the WebView2 profile.
 struct State {
     url: RefCell<String>,
     /// Changed since the last write.

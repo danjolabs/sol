@@ -1,10 +1,5 @@
-//! Settings (PRD H6), in two columns. Left: each tool on or off and the
-//! panel it goes in, among the places it allows; quitting Sol. Right: the
-//! panels — a map of the screen showing each panel's size and margins, the
-//! picked panel's size and margins, and every panel's switch and hotkey
-//! (hotkeys are read-only here: set in settings.json, applied on restart).
-//! Every change is a `Command`, so the host applies it and saves
-//! `%APPDATA%\sol\settings.json`.
+//! The Settings page: tools on the left, panels on the right. Every change is
+//! a `Command` for the host, which applies and saves it.
 
 use std::rc::Rc;
 
@@ -143,9 +138,8 @@ impl SettingsView {
             .child(self.panel_list(panels, cx))
     }
 
-    /// The screen, with each panel showing its size, and each margin written
-    /// in the gap it makes. Not to scale: panels keep fixed sizes, so every
-    /// number has room whatever its value.
+    /// The screen, with each panel's size and each margin in the gap it makes.
+    /// Not to scale, so every number has room.
     fn panel_map(&self, panels: &[Panel], cx: &mut Context<Self>) -> impl IntoElement {
         let (w, h, inset, side, center, spacing) =
             (PANELS_WIDTH, MAP_HEIGHT, MAP_INSET, MAP_SIDE_WIDTH, MAP_CENTER_HEIGHT, MAP_SPACING);
@@ -303,9 +297,7 @@ fn tool_row(state: &Shared, t: &ToolInfo) -> AnyElement {
     setting_row(&t.name, detail, control, false)
 }
 
-/// The picked panel's size and margins, as labelled steppers in one box. A
-/// side panel is full height, sized by width; a center panel is sized by
-/// width and height, and centered.
+/// The picked panel's size and margins.
 fn panel_editor(state: &Shared, p: &Panel) -> impl IntoElement {
     let place = p.place;
     let limits = place.limits();

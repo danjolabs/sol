@@ -1,4 +1,4 @@
-//! A panel window's Rust root: a header with the tool switcher above the
+//! A panel window's root view: a header with the tool switcher above the
 //! active tool's view, with resize handles on the edges facing the desktop.
 
 use std::{collections::HashMap, rc::Rc};

@@ -1,11 +1,5 @@
-//! `%APPDATA%\sol\settings.json`, typed. Sol writes `settings.schema.json`
-//! beside it and names it in `$schema`, so an editor checks and completes a
-//! hand edit.
-//!
-//! Sol reads the file once, at start, and rewrites all of it whenever a
-//! setting changes: edit it by hand while Sol is not running. A file that
-//! doesn't parse is copied to `settings.invalid.json` and Sol starts from the
-//! defaults.
+//! `settings.json`, and the schema written beside it for editors. Read once at
+//! start; rewritten whole on every change.
 
 use std::{collections::BTreeMap, path::Path};
 

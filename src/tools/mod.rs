@@ -1,11 +1,5 @@
-//! Sol's tools, as the host sees them. Each hands the host a [`Tool`]: its
-//! entry in the tool list, its panel view, its page in the main window, and
-//! what to start and save. The host doesn't know what is inside. A tool is on
-//! or off in Settings; off takes its view out of its panel.
-//!
-//! - `scratchpad.rs`: the scratchpad (editor, and the text store).
-//! - `pomodoro.rs`: the pomodoro (timer and view).
-//! - `browser.rs`: the overlay browser (a web page in a panel).
+//! Sol's tools. Each hands the host a [`Tool`]; the host places its views and
+//! doesn't know what is inside.
 
 use std::rc::Rc;
 
@@ -34,8 +28,7 @@ pub trait ToolView {
     fn view(&self) -> AnyView;
     /// Gives it the keyboard (the panel took it).
     fn focus(&self, window: &mut Window, cx: &mut App);
-    /// Hands over edits not yet passed on to the tool's state. The host calls
-    /// it before saving, summoning, dismissing and unloading.
+    /// Hands over edits not yet passed on to the tool's state.
     fn sync(&self, _cx: &mut App) {}
     /// Whether it is its panel's active tool. Only the active one is drawn;
     /// a view with a native child window (the browser) hides it here.
@@ -69,11 +62,9 @@ pub struct Tool {
     pub view: ViewFactory,
     /// Its page in the main window, if it has one.
     pub page: Option<Page>,
-    /// Runs once, as the application starts (clocks, watchers, loops). The
-    /// host takes it.
+    /// Runs once, as the application starts.
     pub start: Option<Start>,
-    /// Writes the tool's state to disk if it changed. Called about every
-    /// 400 ms and on dismiss, unload and quit, after the views sync.
+    /// Writes the tool's state to disk if it changed.
     pub save: Option<Save>,
 }
 

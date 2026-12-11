@@ -1,12 +1,9 @@
-//! Sol: edge-docked panels summoned over any app, showing Sol's tools, plus a
-//! main window with Settings and a page per tool. See `docs/prd.md`. The host
-//! (windows, hotkeys, focus) is in `host/`, the tools (scratchpad, pomodoro)
-//! in `tools/`; the main window (Settings, a page per tool) in `host/`.
+//! Sol: panels docked to the screen edges, summoned over any app, showing
+//! Sol's tools; and a main window with Settings and a page per tool.
 //!
 //! Command line:
-//! - `sol`: start, or, if Sol is already running, show its main window.
-//! - `sol --sol <command>`: send a control command to the running Sol and
-//!   print its JSON reply, e.g. `sol --sol panel/left/toggle`, `sol --sol app/quit`.
+//! - `sol`: start, or show the running Sol's main window.
+//! - `sol --sol <command>`: send a command to the running Sol and print its JSON reply.
 //! - `sol sol://<command>`: the same, starting Sol first if it isn't running.
 //! - `sol --unregister-scheme`: remove the `sol://` URL handler.
 
@@ -57,7 +54,7 @@ fn main() {
     let state = host::SolState::new(&tools);
 
     gpui_kit::application().run(move |cx: &mut App| {
-        // GPUI Base: its inputs (the scratchpad's editor) and the global theme.
+        // GPUI Base: inputs and the global theme.
         gpui_kit::init(cx);
         let theme = gpui_kit::base::Theme::global_mut(cx);
         theme.appearance = gpui_kit::base::ThemeAppearance::Light;
