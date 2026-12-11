@@ -15,7 +15,7 @@ use gpui_kit::{
 };
 
 use super::{Entry, Page, Tool, ToolView};
-use crate::{host::Place, native, revision::Revision};
+use crate::{host::{Kind, Place}, native, revision::Revision};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Phase {
@@ -159,6 +159,7 @@ pub fn tool() -> Tool {
             // A short bar.
             places: &[Place::Top, Place::Bottom],
             // Glanced at; the keyboard stays with the app underneath.
+            kind: Kind::Popup,
             needs_focus: false,
         },
         view: Box::new(move |_, cx| Rc::new(cx.new(|cx| PomodoroView::new(view_timer.clone(), false, cx)))),

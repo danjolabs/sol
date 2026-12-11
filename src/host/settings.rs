@@ -9,7 +9,7 @@ use gpui_kit::{
     px, rgb, rgba,
 };
 
-use super::{Command, Panel, Place, Shared, ToolInfo, theme};
+use super::{Command, Kind, Panel, Place, Shared, ToolInfo, theme};
 
 /// The panels column, and the map in it (16:9).
 const PANELS_WIDTH: f32 = 470.;
@@ -59,8 +59,8 @@ impl Render for SettingsView {
         let state = &self.state;
         let hidden = self.state.borrow().hide_from_capture;
         let capture = setting_row(
-            "Hide panels from screen capture",
-            "Screen sharing in calls, recorders and screenshots show what is behind the panels.",
+            "Hide from screen capture",
+            "Screen sharing in calls, recorders and screenshots show what is behind Sol's panels and tool windows.",
             toggle("hide-from-capture".into(), hidden, send(state, Command::SetHideFromCapture(!hidden))),
             false,
         );
@@ -108,7 +108,10 @@ impl Render for SettingsView {
                             .gap(px(16.))
                             .child(group(
                                 "Tools",
-                                Some("Off takes a tool out of its panel. Greyed-out places are ones the tool doesn't allow."),
+                                Some(
+                                    "Off takes a tool out of its panel or hides its window. Greyed-out places are ones \
+                                     the tool doesn't allow. Kinds and hotkeys are set in settings.json and applied on restart.",
+                                ),
                                 tools.iter().map(|t| tool_row(state, t)).collect(),
                             ))
                             .child(group("Sol", None, vec![capture, quit])),
@@ -285,7 +288,17 @@ impl SettingsView {
 }
 
 fn tool_row(state: &Shared, t: &ToolInfo) -> AnyElement {
-    let detail = if t.needs_focus { "Takes the keyboard" } else { "Leaves the keyboard to the app underneath" };
+    let kind = match t.kind {
+        Kind::Popup => "In a panel",
+        Kind::Normal => "Own window, opening at the place picked",
+    };
+    let focus = if t.needs_focus { "takes the keyboard" } else { "leaves the keyboard to the app underneath" };
+    let hotkey = match (&t.hotkey, &t.hotkey_error) {
+        (Some(chord), _) => format!("; {chord}"),
+        (None, Some(error)) => format!("; no hotkey: {error}"),
+        (None, None) => String::new(),
+    };
+    let detail = format!("{kind}; {focus}{hotkey}");
     let places = div().flex().gap(px(4.)).children(Place::ALL.map(|place| {
         let id = format!("place-{}-{}", t.id, place.as_str());
         if t.places.contains(&place) {
@@ -301,7 +314,7 @@ fn tool_row(state: &Shared, t: &ToolInfo) -> AnyElement {
         .child(places)
         .child(toggle(format!("tool-{}", t.id), t.enabled, send(state, Command::SetTool(t.id.clone(), !t.enabled))))
         .into_any_element();
-    setting_row(&t.name, detail, control, false)
+    setting_row(&t.name, &detail, control, t.hotkey_error.is_some())
 }
 
 /// The picked panel's size and margins.

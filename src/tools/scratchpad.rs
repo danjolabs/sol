@@ -12,7 +12,7 @@ use gpui_kit::{
 
 use super::{Entry, Page, Tool, ToolView};
 use crate::{
-    host::{Place, data_dir},
+    host::{Kind, Place, data_dir},
     revision::Revision,
 };
 
@@ -31,6 +31,7 @@ pub fn tool() -> Tool {
             place: Place::Left,
             // A note wants the full height.
             places: &[Place::Left, Place::Right],
+            kind: Kind::Popup,
             needs_focus: true,
         },
         view: Box::new(move |window, cx| {

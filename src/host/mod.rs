@@ -1,8 +1,9 @@
-//! The Sol host: the panel windows, their hotkeys and the tools in them,
-//! summon and dismiss with focus returned to the app underneath, and the
-//! main window.
+//! The Sol host: the panel windows, their hotkeys and the `popup` tools in
+//! them, summon and dismiss with focus returned to the app underneath; the
+//! `normal` tools' own windows; and the main window.
 //!
 //! - `panel.rs`: a panel window's root view.
+//! - `tool_window.rs`: a `normal` tool's window.
 //! - `main_window.rs`, `settings.rs`, `theme.rs`: the main window and its Settings page.
 //! - `files/`: `settings.json` and `state.json`.
 //! - `control.rs`, `control_client.rs`: `sol://` URLs and the control pipe.
@@ -14,10 +15,11 @@ mod settings;
 mod files;
 mod theme;
 mod panel;
+mod tool_window;
 
 use std::{
-    cell::RefCell,
-    collections::VecDeque,
+    cell::{Cell, RefCell},
+    collections::{BTreeMap, VecDeque},
     path::PathBuf,
     rc::Rc,
     sync::{Arc, atomic::Ordering},
@@ -38,11 +40,12 @@ use crate::{
 };
 pub use control::unregister_scheme;
 use panel::PanelRoot;
-pub use files::state::StateFile;
+pub use files::state::{StateFile, WindowState};
 use files::{
-    setting::{PanelSettings, SettingsFile},
-    state::PanelState,
+    setting::{PanelSettings, SettingsFile, ToolSettings},
+    state::{PanelState, WindowMode},
 };
+use tool_window::ToolRoot;
 
 /// A panel's size and margin limits, and its default size (logical px).
 #[derive(Clone, Copy)]
@@ -149,19 +152,48 @@ impl Place {
     }
 }
 
+/// How a tool shows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum Kind {
+    /// In its place's panel, with the other `popup` tools there.
+    Popup,
+    /// In a window of its own.
+    Normal,
+}
+
+impl Kind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Kind::Popup => "popup",
+            Kind::Normal => "normal",
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct ToolInfo {
     pub id: String,
     pub name: String,
-    /// The panel it shows in.
+    /// The panel it shows in (`popup`), or where its window first opens (`normal`).
     pub place: Place,
     /// Where it may be placed.
     pub places: Vec<Place>,
-    /// Whether the panel takes keyboard focus when this tool is active.
+    /// As read at start: changing it takes a restart.
+    pub kind: Kind,
+    /// Whether its panel or window takes keyboard focus when it shows this tool.
     pub needs_focus: bool,
     pub enabled: bool,
-    /// Its view is in its panel.
+    /// Its view is in its panel or window.
     pub loaded: bool,
+    /// Its window, for a `normal` tool.
+    pub hwnd: Option<NativeHandle>,
+    /// The chord from settings, if any.
+    pub hotkey_setting: Option<String>,
+    /// The chord actually registered.
+    pub hotkey: Option<String>,
+    /// Why the chord from settings isn't registered.
+    pub hotkey_error: Option<String>,
 }
 
 impl ToolInfo {
@@ -173,9 +205,14 @@ impl ToolInfo {
             name: entry.name.into(),
             place: entry.place,
             places: entry.places.to_vec(),
+            kind: entry.kind,
             needs_focus: entry.needs_focus,
             enabled: true,
             loaded: false,
+            hwnd: None,
+            hotkey_setting: None,
+            hotkey: None,
+            hotkey_error: None,
         }
     }
 }
@@ -328,6 +365,12 @@ pub enum Command {
         margin_y: f32,
     },
     SetHideFromCapture(bool),
+    /// Shows a tool: its panel with it active, or its window.
+    ShowTool(String),
+    HideTool(String),
+    /// Hides a tool that is showing (in front, for a `normal` tool that takes
+    /// focus), else shows it.
+    ToggleTool(String),
     /// Opens the main window, or brings it to the front; on a page if given
     /// (`"settings"`, a tool id, …).
     ShowMain(Option<String>),
@@ -338,6 +381,9 @@ pub struct SolState {
     pub tools: Vec<ToolInfo>,
     pub panels: [Panel; 4],
     pub hide_from_capture: bool,
+    /// The `normal` tools' windows, by tool id: as `state.json` had them, then
+    /// as they are once shown.
+    pub windows: BTreeMap<String, WindowState>,
     /// The main window should switch to this page: (request id, page). The id
     /// goes up on every request so the main window can tell a new one from an old one.
     pub page_request: (u64, String),
@@ -362,11 +408,12 @@ fn settings_path() -> PathBuf {
 
 impl SolState {
     /// The tools in the order given, with the settings and the last state applied.
-    pub fn new(tools: &[Tool], saved: &StateFile) -> Shared {
+    pub fn new(tools: &[Tool], saved: &StateFile, windows: BTreeMap<String, WindowState>) -> Shared {
         let mut state = Self {
             tools: tools.iter().map(ToolInfo::built_in).collect(),
             panels: Place::ALL.map(Panel::new),
             hide_from_capture: true,
+            windows,
             page_request: (0, String::new()),
             log: VecDeque::new(),
             commands: VecDeque::new(),
@@ -404,12 +451,20 @@ impl SolState {
         }
         self.hide_from_capture = saved.hide_from_capture;
         for p in &mut self.tools {
-            if let Some(&place) = saved.tool_places.get(&p.id).or(saved.plugin_places.get(&p.id)) {
+            let own = saved.tools.get(&p.id).cloned().unwrap_or_default();
+            let place = own.place.or(saved.tool_places.get(&p.id).copied()).or(saved.plugin_places.get(&p.id).copied());
+            if let Some(place) = place {
                 p.place = place;
             }
-            if let Some(&on) = saved.tools_enabled.get(&p.id).or(saved.plugins_enabled.get(&p.id)) {
+            let enabled =
+                own.enabled.or(saved.tools_enabled.get(&p.id).copied()).or(saved.plugins_enabled.get(&p.id).copied());
+            if let Some(on) = enabled {
                 p.enabled = on;
             }
+            if let Some(kind) = own.kind {
+                p.kind = kind;
+            }
+            p.hotkey_setting = own.hotkey;
         }
         self.fix_places();
     }
@@ -427,8 +482,15 @@ impl SolState {
             };
         }
         for t in &self.tools {
-            file.tool_places.insert(t.id.clone(), t.place);
-            file.tools_enabled.insert(t.id.clone(), t.enabled);
+            file.tools.insert(
+                t.id.clone(),
+                ToolSettings {
+                    enabled: Some(t.enabled),
+                    kind: Some(t.kind),
+                    place: Some(t.place),
+                    hotkey: t.hotkey_setting.clone(),
+                },
+            );
         }
         file.hide_from_capture = self.hide_from_capture;
         let path = settings_path();
@@ -477,9 +539,9 @@ impl SolState {
         self.tools.iter_mut().find(|p| p.id == id)
     }
 
-    /// Enabled and loaded tools in a place, in list order.
+    /// The enabled and loaded `popup` tools in a place's panel, in list order.
     pub fn usable(&self, place: Place) -> impl Iterator<Item = &ToolInfo> {
-        self.tools.iter().filter(move |p| p.place == place && p.enabled && p.loaded)
+        self.tools.iter().filter(move |p| p.kind == Kind::Popup && p.place == place && p.enabled && p.loaded)
     }
 
     pub fn active_needs_focus(&self, place: Place) -> bool {
@@ -498,9 +560,13 @@ impl SolState {
                 "name": p.name,
                 "place": p.place.as_str(),
                 "places": p.places.iter().map(|p| p.as_str()).collect::<Vec<_>>(),
+                "kind": p.kind.as_str(),
                 "needs_focus": p.needs_focus,
                 "enabled": p.enabled,
                 "loaded": p.loaded,
+                "hotkey": p.hotkey,
+                "hotkey_error": p.hotkey_error,
+                "window_shown": p.hwnd.map(win::is_visible),
             })).collect::<Vec<_>>(),
         })
     }
@@ -513,6 +579,16 @@ pub struct PanelHost {
     hotkey: Arc<Hotkey>,
 }
 
+/// A `normal` tool's window.
+pub struct ToolWindow {
+    id: String,
+    window: AnyWindowHandle,
+    root: Entity<ToolRoot>,
+    hwnd: Option<NativeHandle>,
+    /// Until it is first shown, `state.json`'s window state for it stands.
+    shown_once: Cell<bool>,
+}
+
 /// Everything the main-thread loops need.
 pub struct Host {
     pub state: Shared,
@@ -521,6 +597,9 @@ pub struct Host {
     /// What `state.json` holds, so it is written only when that changes.
     saved_state: RefCell<String>,
     pub panels: [PanelHost; 4],
+    tool_windows: Vec<ToolWindow>,
+    /// The tools that have a chord in settings.
+    tool_hotkeys: Vec<(String, Arc<Hotkey>)>,
     /// The main window, while it is open (shared with the task opening it).
     main: Rc<RefCell<MainWindow>>,
 }
@@ -567,9 +646,10 @@ fn panel_options(cx: &App) -> WindowOptions {
     }
 }
 
-/// Starts the tools, opens the main window and the hidden panel windows, then
-/// loads the enabled tools, registers the hotkeys, serves the control pipe and
-/// starts the loops. `startup_command` is a `sol://` URL Sol was launched with.
+/// Starts the tools, opens the main window, the hidden panel windows and the
+/// `normal` tools' hidden windows, then loads the enabled tools, registers the
+/// hotkeys, serves the control pipe and starts the loops. `startup_command`
+/// is a `sol://` URL Sol was launched with.
 pub fn start(
     state: Shared,
     mut tools: Vec<Tool>,
@@ -587,6 +667,9 @@ pub fn start(
     let tools = Rc::new(tools);
     let opening_main = open_main_window(&state, &tools, cx);
     let opening_panels = Place::ALL.map(|place| open_panel(&state, place, cx));
+    let normal: Vec<String> =
+        state.borrow().tools.iter().filter(|t| t.kind == Kind::Normal).map(|t| t.id.clone()).collect();
+    let opening_tools: Vec<_> = normal.into_iter().map(|id| open_tool_window(&state, id, cx)).collect();
 
     cx.spawn(async move |cx| {
         let main = opening_main.await;
@@ -595,9 +678,58 @@ pub fn start(
             panels.push(opening.await);
         }
         let panels: [PanelHost; 4] = panels.try_into().unwrap_or_else(|_| unreachable!("one panel per place"));
-        cx.update(|cx| finish_start(state, tools, main, panels, startup_command, cx));
+        let mut tool_windows = Vec::new();
+        for opening in opening_tools {
+            tool_windows.extend(opening.await);
+        }
+        cx.update(|cx| finish_start(state, tools, main, panels, tool_windows, startup_command, cx));
     })
     .detach();
+}
+
+/// Opens a `normal` tool's (hidden) window. Closing it only hides it, so the
+/// tool keeps its state (a web page, an undo history) for the next show.
+fn open_tool_window(state: &Shared, id: String, cx: &mut App) -> Task<Option<ToolWindow>> {
+    let (title, bounds, display_id) = {
+        let s = state.borrow();
+        let tool = s.tool(&id).expect("a tool's window");
+        let (bounds, display_id) = tool_window::placement(s.windows.get(&id), s.panel(tool.place), cx);
+        (tool.name.clone(), bounds, display_id)
+    };
+    let root = cx.new(ToolRoot::new);
+    let view = root.clone();
+    let (closing_state, closing_id) = (state.clone(), id.clone());
+    let opening = cx.open_window(tool_window::options(&title, bounds, display_id), move |window, cx| {
+        window.on_window_should_close(cx, move |_, _| {
+            closing_state.borrow_mut().push(Command::HideTool(closing_id.clone()));
+            false
+        });
+        view
+    });
+    let state = state.clone();
+    cx.spawn(async move |cx| {
+        let window: AnyWindowHandle = match opening.await {
+            Ok(window) => window.into(),
+            Err(error) => {
+                state.borrow_mut().log(format!("{id} window not opened: {error:#}"));
+                return None;
+            }
+        };
+        cx.update(|cx| {
+            let hwnd = window.update(cx, |_, window, _| native::native_handle(window)).ok().flatten();
+            let mut s = state.borrow_mut();
+            if let Some(hwnd) = hwnd
+                && s.hide_from_capture
+                && !native::set_hidden_from_capture(hwnd, true)
+            {
+                s.log(format!("{id} window not hidden from capture"));
+            }
+            if let Some(tool) = s.tool_mut(&id) {
+                tool.hwnd = hwnd;
+            }
+            Some(ToolWindow { id, window, root, hwnd, shown_once: Cell::new(false) })
+        })
+    })
 }
 
 /// Opens a (hidden) panel window and docks it.
@@ -632,23 +764,36 @@ fn finish_start(
     tools: Rc<Vec<Tool>>,
     main: Option<AnyWindowHandle>,
     panels: [PanelHost; 4],
+    tool_windows: Vec<ToolWindow>,
     startup_command: Option<String>,
     cx: &mut App,
 ) {
     let tray = Arc::new(Tray::default());
-    register_hotkeys(&state, &panels, tray.clone());
+    let tool_hotkeys: Vec<(String, Arc<Hotkey>)> = state
+        .borrow()
+        .tools
+        .iter()
+        .filter(|t| t.hotkey_setting.is_some())
+        .map(|t| (t.id.clone(), Arc::new(Hotkey::default())))
+        .collect();
+    register_hotkeys(&state, &panels, &tool_hotkeys, tray.clone());
 
     let host = Rc::new(Host {
         state: state.clone(),
         tools,
         saved_state: RefCell::default(),
         panels,
+        tool_windows,
+        tool_hotkeys,
         main: Rc::new(RefCell::new(main.map_or(MainWindow::Closed, MainWindow::Open))),
     });
     host.load_enabled(cx);
 
     for place in Place::ALL {
-        spawn_hotkey_loop(host.clone(), place, cx);
+        spawn_hotkey_loop(host.clone(), host.panel(place).hotkey.clone(), Command::Toggle(place), cx);
+    }
+    for (id, hotkey) in &host.tool_hotkeys {
+        spawn_hotkey_loop(host.clone(), hotkey.clone(), Command::ToggleTool(id.clone()), cx);
     }
     spawn_command_loop(host.clone(), cx);
     spawn_tray_loop(host.clone(), tray, cx);
@@ -672,34 +817,55 @@ fn finish_start(
     }
 }
 
-/// Registers each place's chord: the one from settings, else the defaults in order.
-/// (On the win thread, which also starts the tray icon.)
-fn register_hotkeys(state: &Shared, panels: &[PanelHost; 4], tray: Arc<Tray>) {
-    let mut parse_errors: Vec<Option<String>> = vec![None; Place::ALL.len()];
-    let slots: Vec<(Vec<Chord>, Arc<Hotkey>)> = Place::ALL
-        .iter()
-        .map(|&place| {
-            let s = state.borrow();
-            let candidates = match &s.panel(place).hotkey_setting {
-                Some(setting) => match Chord::parse(setting) {
-                    Ok(chord) => vec![chord],
-                    Err(error) => {
-                        parse_errors[place.index()] = Some(error);
-                        vec![]
-                    }
-                },
-                None => place.default_hotkeys().iter().filter_map(|c| Chord::parse(c).ok()).collect(),
+/// Registers each place's chord (the one from settings, else the defaults in
+/// order), then each tool's chord from settings. (On the win thread, which
+/// also starts the tray icon.)
+fn register_hotkeys(state: &Shared, panels: &[PanelHost; 4], tools: &[(String, Arc<Hotkey>)], tray: Arc<Tray>) {
+    let parse = |setting: &str| match Chord::parse(setting) {
+        Ok(chord) => (vec![chord], None),
+        Err(error) => (vec![], Some(error)),
+    };
+    let mut parse_errors: Vec<Option<String>> = Vec::new();
+    let mut slots: Vec<(Vec<Chord>, Arc<Hotkey>)> = Vec::new();
+    {
+        let s = state.borrow();
+        for place in Place::ALL {
+            let (candidates, error) = match &s.panel(place).hotkey_setting {
+                Some(setting) => parse(setting),
+                None => (place.default_hotkeys().iter().filter_map(|c| Chord::parse(c).ok()).collect(), None),
             };
-            (candidates, panels[place.index()].hotkey.clone())
-        })
-        .collect();
+            slots.push((candidates, panels[place.index()].hotkey.clone()));
+            parse_errors.push(error);
+        }
+        for (id, hotkey) in tools {
+            let (candidates, error) = parse(s.tool(id).and_then(|t| t.hotkey_setting.as_deref()).unwrap_or_default());
+            slots.push((candidates, hotkey.clone()));
+            parse_errors.push(error);
+        }
+    }
     let results = win::spawn_win_thread(slots, tray);
+    let mut result = |slot: usize| match parse_errors[slot].take() {
+        Some(error) => Err(error),
+        None => results.get(slot).cloned().unwrap_or_else(|| Err("not registered".into())),
+    };
     let mut s = state.borrow_mut();
-    for place in Place::ALL {
-        let result = match parse_errors[place.index()].take() {
-            Some(error) => Err(error),
-            None => results.get(place.index()).cloned().unwrap_or_else(|| Err("not registered".into())),
+    for (n, (id, _)) in tools.iter().enumerate() {
+        let result = result(Place::ALL.len() + n);
+        let Some(tool) = s.tool_mut(id) else { continue };
+        let line = match result {
+            Ok(chord) => {
+                tool.hotkey = Some(chord.label.clone());
+                format!("{id} hotkey: {}", chord.label)
+            }
+            Err(error) => {
+                tool.hotkey_error = Some(error.clone());
+                format!("{id} hotkey not registered: {error}")
+            }
         };
+        s.log(line);
+    }
+    for place in Place::ALL {
+        let result = result(place.index());
         let panel = s.panel_mut(place);
         match result {
             Ok(chord) => {
@@ -753,6 +919,11 @@ impl Host {
                 view.sync(cx);
             }
         }
+        for tw in &self.tool_windows {
+            if let Some(view) = tw.root.read(cx).view.clone() {
+                view.sync(cx);
+            }
+        }
         for tool in self.tools.iter() {
             if let Some(save) = &tool.save
                 && let Err(error) = save()
@@ -760,22 +931,30 @@ impl Host {
                 self.state.borrow_mut().log(format!("{} not saved: {error:#}", tool.entry.id));
             }
         }
-        self.save_state();
+        self.save_state(cx);
     }
 
     /// Writes `state.json` if what it holds changed.
-    fn save_state(&self) {
+    fn save_state(&self, cx: &mut App) {
+        for tw in &self.tool_windows {
+            if tw.shown_once.get()
+                && let Ok(bounds) = tw.window.update(cx, |_, window, _| window.window_bounds())
+            {
+                self.state.borrow_mut().windows.insert(tw.id.clone(), tool_window::window_state(bounds));
+            }
+        }
         let mut file = StateFile::default();
-        for p in &self.state.borrow().panels {
+        let s = self.state.borrow();
+        for p in &s.panels {
             if !p.active.is_empty() {
                 file.panels.insert(p.place, PanelState { active: Some(p.active.clone()) });
             }
         }
         for tool in self.tools.iter() {
-            if let Some(state) = &tool.state {
-                file.tools.insert(tool.entry.id.to_string(), state());
-            }
+            let id = tool.entry.id;
+            file.insert_tool(id, tool.state.as_ref().map(|state| state()), s.windows.get(id));
         }
+        drop(s);
         let text = file.to_text();
         if *self.saved_state.borrow() == text {
             return;
@@ -844,18 +1023,38 @@ impl Host {
         if info.loaded {
             return;
         }
-        let panel = self.panel(info.place);
-        let root = panel.root.clone();
-        let _ = panel.window.update(cx, |_, window, cx| {
-            let view = (tool.view)(window, cx);
-            root.update(cx, |root, cx| {
-                root.views.insert(id.to_string(), view);
-                cx.notify();
-            });
-        });
+        let into = match info.kind {
+            Kind::Popup => {
+                let panel = self.panel(info.place);
+                let root = panel.root.clone();
+                let _ = panel.window.update(cx, |_, window, cx| {
+                    let view = (tool.view)(window, cx);
+                    root.update(cx, |root, cx| {
+                        root.views.insert(id.to_string(), view);
+                        cx.notify();
+                    });
+                });
+                format!("the {}", info.place.label())
+            }
+            Kind::Normal => {
+                let Some(tw) = self.tool_window(id) else {
+                    self.state.borrow_mut().log(format!("{id} has no window"));
+                    return;
+                };
+                let root = tw.root.clone();
+                let _ = tw.window.update(cx, |_, window, cx| {
+                    let view = (tool.view)(window, cx);
+                    root.update(cx, |root, cx| {
+                        root.view = Some(view);
+                        cx.notify();
+                    });
+                });
+                "its own window".to_string()
+            }
+        };
         let mut s = self.state.borrow_mut();
         s.tool_mut(id).unwrap().loaded = true;
-        s.log(format!("{id} in the {}", info.place.label()));
+        s.log(format!("{id} in {into}"));
     }
 
     /// Takes a tool's view out of its panel, after saving what it changed.
@@ -867,10 +1066,23 @@ impl Host {
             return;
         }
         self.sync_tools(cx);
-        self.panel(info.place).root.update(cx, |root, cx| {
-            root.views.remove(id);
-            cx.notify();
-        });
+        match info.kind {
+            Kind::Popup => self.panel(info.place).root.update(cx, |root, cx| {
+                root.views.remove(id);
+                cx.notify();
+            }),
+            Kind::Normal => {
+                if let Some(hwnd) = info.hwnd {
+                    win::hide(hwnd);
+                }
+                if let Some(tw) = self.tool_window(id) {
+                    tw.root.update(cx, |root, cx| {
+                        root.view = None;
+                        cx.notify();
+                    });
+                }
+            }
+        }
         let mut s = self.state.borrow_mut();
         s.tool_mut(id).unwrap().loaded = false;
         s.log(format!("{id} off"));
@@ -897,6 +1109,11 @@ impl Host {
                 view.set_shown(shown, cx);
             }
             panel.root.update(cx, |_, cx| cx.notify());
+        }
+        for tw in &self.tool_windows {
+            if let Some(view) = tw.root.read(cx).view.clone() {
+                view.set_shown(true, cx);
+            }
         }
     }
 
@@ -934,7 +1151,12 @@ impl Host {
             }
             Command::SetToolPlace(id, place) => self.move_tool(&id, place, cx),
             Command::Activate(id) => {
-                let place = self.state.borrow().tool(&id).filter(|p| p.enabled && p.loaded).map(|p| p.place);
+                let place = self
+                    .state
+                    .borrow()
+                    .tool(&id)
+                    .filter(|p| p.kind == Kind::Popup && p.enabled && p.loaded)
+                    .map(|p| p.place);
                 if let Some(place) = place {
                     self.state.borrow_mut().panel_mut(place).active = id;
                     self.sync_roots(cx);
@@ -986,20 +1208,24 @@ impl Host {
             Command::SetHideFromCapture(on) => {
                 let mut s = self.state.borrow_mut();
                 s.hide_from_capture = on;
-                let failed: Vec<&str> = s
-                    .panels
-                    .iter()
-                    .filter(|p| p.hwnd.is_some_and(|hwnd| !native::set_hidden_from_capture(hwnd, on)))
-                    .map(|p| p.place.label())
+                let windows = s.panels.iter().filter_map(|p| Some((p.place.label().to_string(), p.hwnd?)));
+                let tool_windows = s.tools.iter().filter_map(|t| Some((format!("{} window", t.id), t.hwnd?)));
+                let failed: Vec<String> = windows
+                    .chain(tool_windows)
+                    .filter(|&(_, hwnd)| !native::set_hidden_from_capture(hwnd, on))
+                    .map(|(name, _)| name)
                     .collect();
                 let line = if failed.is_empty() {
-                    format!("panels {} screen capture", if on { "hidden from" } else { "shown in" })
+                    format!("Sol's windows {} screen capture", if on { "hidden from" } else { "shown in" })
                 } else {
                     format!("capture setting not applied to: {}", failed.join(", "))
                 };
                 s.log(line);
                 s.save_settings();
             }
+            Command::ShowTool(id) => self.show_tool(&id, cx),
+            Command::HideTool(id) => self.hide_tool(&id, cx),
+            Command::ToggleTool(id) => self.toggle_tool(&id, cx),
             Command::ShowMain(page) => {
                 {
                     let mut s = self.state.borrow_mut();
@@ -1029,6 +1255,13 @@ impl Host {
             self.state.borrow_mut().log(format!("{id} can't be placed in the {}", place.label()));
             return;
         }
+        if info.kind == Kind::Normal {
+            let mut s = self.state.borrow_mut();
+            s.tool_mut(id).unwrap().place = place;
+            s.save_settings();
+            s.revision.bump();
+            return;
+        }
         self.unload(id, cx);
         {
             let mut s = self.state.borrow_mut();
@@ -1046,6 +1279,92 @@ impl Host {
         }
     }
 
+    fn tool_window(&self, id: &str) -> Option<&ToolWindow> {
+        self.tool_windows.iter().find(|tw| tw.id == id)
+    }
+
+    fn show_tool(&self, id: &str, cx: &mut App) {
+        let Some(info) = self.state.borrow().tool(id).cloned() else { return };
+        if !(info.enabled && info.loaded) {
+            self.state.borrow_mut().log(format!("{id} is off"));
+            return;
+        }
+        match info.kind {
+            Kind::Popup => {
+                self.handle(Command::Activate(id.to_string()), cx);
+                self.summon(info.place, cx);
+            }
+            Kind::Normal => self.show_tool_window(id, info.needs_focus, cx),
+        }
+    }
+
+    fn hide_tool(&self, id: &str, cx: &mut App) {
+        let Some(info) = self.state.borrow().tool(id).cloned() else { return };
+        match info.kind {
+            Kind::Popup => {
+                let showing = {
+                    let s = self.state.borrow();
+                    let panel = s.panel(info.place);
+                    panel.shown && panel.active == id
+                };
+                if showing {
+                    self.dismiss(info.place, cx);
+                }
+            }
+            Kind::Normal => {
+                if let Some(hwnd) = info.hwnd {
+                    win::hide(hwnd);
+                }
+                self.sync_tools(cx);
+                self.state.borrow().revision.bump();
+            }
+        }
+    }
+
+    fn toggle_tool(&self, id: &str, cx: &mut App) {
+        let Some(info) = self.state.borrow().tool(id).cloned() else { return };
+        let showing = match info.kind {
+            Kind::Popup => {
+                let s = self.state.borrow();
+                let panel = s.panel(info.place);
+                panel.shown && panel.active == id
+            }
+            // A window that took focus and lost it comes back to the front instead.
+            Kind::Normal => info.hwnd.is_some_and(|hwnd| {
+                win::is_visible(hwnd)
+                    && !win::is_minimized(hwnd)
+                    && (!info.needs_focus || win::foreground() == Some(hwnd))
+            }),
+        };
+        if showing {
+            self.hide_tool(id, cx);
+        } else {
+            self.show_tool(id, cx);
+        }
+    }
+
+    /// Shows a `normal` tool's window, the first time as it was when Sol last
+    /// saved it (maximized, fullscreen).
+    fn show_tool_window(&self, id: &str, activate: bool, cx: &mut App) {
+        let Some(tw) = self.tool_window(id) else { return };
+        let Some(hwnd) = tw.hwnd else { return };
+        let first = !tw.shown_once.replace(true);
+        let mode = if first { self.state.borrow().windows.get(id).map(|w| w.mode) } else { None };
+        win::show_window(hwnd, activate, mode == Some(WindowMode::Maximized));
+        let root = tw.root.clone();
+        let _ = tw.window.update(cx, |_, window, cx| {
+            if mode == Some(WindowMode::Fullscreen) {
+                window.toggle_fullscreen();
+            }
+            if activate {
+                root.update(cx, |root, cx| root.focus_tool(window, cx));
+            }
+            // Shown without focus, it would wait for its next invalidation to paint.
+            window.refresh();
+        });
+        self.state.borrow().revision.bump();
+    }
+
     /// Shows a panel over the current app.
     fn summon(&self, place: Place, cx: &mut App) {
         let (hwnd, others, needs_focus) = {
@@ -1060,6 +1379,11 @@ impl Host {
                 return;
             }
             let Some(hwnd) = p.hwnd else { return };
+            if s.usable(place).next().is_none() {
+                drop(s);
+                self.state.borrow_mut().log(format!("no tool in the {}", place.label()));
+                return;
+            }
             let others: Vec<Panel> = s.panels.iter().filter(|o| o.place != place && o.shown).cloned().collect();
             (hwnd, others, s.active_needs_focus(place))
         };
@@ -1127,7 +1451,8 @@ impl Host {
             }
             target
         };
-        if let Some(p) = target.filter(|p| had_focus && p.took_focus && win::is_window(p.hwnd) && !win::is_minimized(p.hwnd)) {
+        let can_take = |p: &Previous| win::is_window(p.hwnd) && win::is_visible(p.hwnd) && !win::is_minimized(p.hwnd);
+        if let Some(p) = target.filter(|p| had_focus && p.took_focus && can_take(p)) {
             win::bring_to_front(p.hwnd);
         }
         {
@@ -1140,15 +1465,14 @@ impl Host {
     }
 }
 
-fn spawn_hotkey_loop(host: Rc<Host>, place: Place, cx: &mut App) {
+fn spawn_hotkey_loop(host: Rc<Host>, hotkey: Arc<Hotkey>, command: Command, cx: &mut App) {
     cx.spawn(async move |cx: &mut AsyncApp| {
-        let hotkey = host.panel(place).hotkey.clone();
         let mut seen = hotkey.signal.get();
         loop {
             seen = hotkey.signal.changed(seen).await;
             let presses = hotkey.pending.swap(0, Ordering::AcqRel);
             for _ in 0..presses {
-                cx.update(|cx| host.handle(Command::Toggle(place), cx));
+                cx.update(|cx| host.handle(command.clone(), cx));
             }
         }
     })

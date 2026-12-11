@@ -11,7 +11,7 @@ use std::{
 use gpui_kit::{App, AsyncApp};
 use serde_json::{Value, json};
 
-use super::{Command, Host, Place, control_client::SCHEME};
+use super::{Command, Host, Kind, Place, control_client::SCHEME};
 use crate::revision::Revision;
 
 /// Requests from the pipe thread, each with the channel its reply goes back on.
@@ -99,14 +99,12 @@ fn parse(host: &Host, path: &str) -> Result<Vec<Command>, String> {
             let ready = tool.enabled && tool.loaded;
             let id = id.to_string();
             match rest {
-                [] | ["show"] if !ready => return Err(format!("tool `{id}` is off")),
-                [] | ["show"] => {
-                    let place = tool.place;
-                    let mut commands = vec![Command::Activate(id)];
-                    if !s.panel(place).shown {
-                        commands.push(Command::Summon(place));
-                    }
-                    commands
+                [] | ["show"] | ["toggle"] if !ready => return Err(format!("tool `{id}` is off")),
+                [] | ["show"] => vec![Command::ShowTool(id)],
+                ["toggle"] => vec![Command::ToggleTool(id)],
+                ["hide"] => vec![Command::HideTool(id)],
+                ["activate"] if tool.kind == Kind::Normal => {
+                    return Err(format!("tool `{id}` has its own window, not a panel"));
                 }
                 ["activate"] => vec![Command::Activate(id)],
                 ["on"] => vec![Command::SetTool(id, true)],

@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 use gpui_kit::{AnyView, App, Window};
 use serde_json::Value;
 
-use crate::host::Place;
+use crate::host::{Kind, Place};
 
 pub mod browser;
 pub mod pomodoro;
@@ -22,7 +22,9 @@ pub struct Entry {
     pub place: Place,
     /// Where it may be placed; the first is its default.
     pub places: &'static [Place],
-    /// Whether the panel takes keyboard focus when this tool is active.
+    /// How it shows until settings change it.
+    pub kind: Kind,
+    /// Whether its panel or window takes keyboard focus when it shows this tool.
     pub needs_focus: bool,
 }
 

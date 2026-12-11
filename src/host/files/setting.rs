@@ -6,7 +6,7 @@ use std::{collections::BTreeMap, path::Path};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::host::Place;
+use crate::host::{Kind, Place};
 
 const SCHEMA_FILE: &str = "settings.schema.json";
 
@@ -17,22 +17,46 @@ pub struct SettingsFile {
     #[serde(rename = "$schema", skip_serializing_if = "Option::is_none")]
     pub schema: Option<String>,
     pub panels: Panels,
-    /// The panel each tool is in, by tool id (`scratchpad`, `pomodoro`, `browser`).
-    pub tool_places: BTreeMap<String, Place>,
-    /// Whether each tool is on, by tool id.
-    pub tools_enabled: BTreeMap<String, bool>,
-    /// Keeps the panels out of screen capture: screen sharing in calls,
-    /// recorders and screenshots show what is behind them. Windows 10 2004 and later.
+    /// Each tool's settings, by tool id (`scratchpad`, `pomodoro`, `browser`).
+    pub tools: BTreeMap<String, ToolSettings>,
+    /// Keeps Sol's panels and tool windows out of screen capture: screen sharing
+    /// in calls, recorders and screenshots show what is behind them. Windows 10
+    /// 2004 and later.
     #[serde(default = "on")]
     pub hide_from_capture: bool,
-    /// The old name of `tool_places`: read, never written.
+    /// Older names for `tools.<id>.place` and `tools.<id>.enabled`: read, never written.
+    #[serde(skip_serializing)]
+    #[schemars(skip)]
+    pub tool_places: BTreeMap<String, Place>,
+    #[serde(skip_serializing)]
+    #[schemars(skip)]
+    pub tools_enabled: BTreeMap<String, bool>,
     #[serde(skip_serializing)]
     #[schemars(skip)]
     pub plugin_places: BTreeMap<String, Place>,
-    /// The old name of `tools_enabled`: read, never written.
     #[serde(skip_serializing)]
     #[schemars(skip)]
     pub plugins_enabled: BTreeMap<String, bool>,
+}
+
+/// One tool's settings. Unset: the tool's own default.
+#[derive(Serialize, Deserialize, JsonSchema, Default, Clone)]
+#[serde(default)]
+pub struct ToolSettings {
+    /// Off: out of its panel, or its window stays hidden.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub enabled: Option<bool>,
+    /// `popup`: in its place's panel, on top of other apps. `normal`: a window
+    /// of its own, with a taskbar button. Applied on restart.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub kind: Option<Kind>,
+    /// A `popup` tool's panel; where a `normal` tool's window first opens.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub place: Option<Place>,
+    /// The chord that shows and hides the tool, e.g. `Ctrl+Alt+S`. Unset: none
+    /// (a `popup` tool still comes with its panel's). Applied on restart.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hotkey: Option<String>,
 }
 
 fn on() -> bool {
@@ -156,8 +180,24 @@ mod tests {
     }
 
     #[test]
-    fn rejects_an_unknown_place() {
-        assert!(serde_json::from_str::<SettingsFile>(r#"{ "tool_places": { "scratchpad": "middle" } }"#).is_err());
+    fn reads_tool_settings() {
+        let file: SettingsFile = serde_json::from_str(
+            r#"{ "tools": { "scratchpad": { "kind": "normal", "place": "right", "hotkey": "Ctrl+Alt+S" },
+                            "browser": { "enabled": false } } }"#,
+        )
+        .unwrap();
+        let scratchpad = &file.tools["scratchpad"];
+        assert_eq!(scratchpad.kind, Some(Kind::Normal));
+        assert_eq!(scratchpad.place, Some(Place::Right));
+        assert_eq!(scratchpad.hotkey.as_deref(), Some("Ctrl+Alt+S"));
+        assert_eq!(scratchpad.enabled, None);
+        assert_eq!(file.tools["browser"].enabled, Some(false));
+    }
+
+    #[test]
+    fn rejects_an_unknown_place_or_kind() {
+        assert!(serde_json::from_str::<SettingsFile>(r#"{ "tools": { "scratchpad": { "place": "middle" } } }"#).is_err());
+        assert!(serde_json::from_str::<SettingsFile>(r#"{ "tools": { "scratchpad": { "kind": "dialog" } } }"#).is_err());
     }
 
     #[test]
@@ -165,17 +205,23 @@ mod tests {
         let mut file = SettingsFile::default();
         file.plugin_places.insert("scratchpad".into(), Place::Left);
         file.tool_places.insert("scratchpad".into(), Place::Right);
+        file.tools.insert(
+            "scratchpad".into(),
+            ToolSettings { enabled: Some(true), kind: Some(Kind::Popup), place: Some(Place::Right), hotkey: None },
+        );
         let text = serde_json::to_string(&file).unwrap();
         assert!(!text.contains("plugin_places"));
-        assert!(text.contains(r#""tool_places":{"scratchpad":"right"}"#));
+        assert!(!text.contains("tool_places"));
+        assert!(text.contains(r#""tools":{"scratchpad":{"enabled":true,"kind":"popup","place":"right"}}"#), "{text}");
     }
 
     #[test]
-    fn schema_names_places_and_ranges() {
+    fn schema_names_places_kinds_and_ranges() {
         let schema = serde_json::to_string(&schemars::schema_for!(SettingsFile)).unwrap();
-        for expected in [r#""left""#, r#""bottom""#, r#""maximum":800"#, "tool_places"] {
+        for expected in [r#""left""#, r#""bottom""#, r#""normal""#, r#""maximum":800"#, "hotkey"] {
             assert!(schema.contains(expected), "schema lacks {expected}: {schema}");
         }
         assert!(!schema.contains("plugin_places"));
+        assert!(!schema.contains("tool_places"));
     }
 }

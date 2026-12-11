@@ -381,6 +381,66 @@ mod imp {
         }
     }
 
+    pub fn is_visible(h: NativeHandle) -> bool {
+        use windows_sys::Win32::UI::WindowsAndMessaging::IsWindowVisible;
+        unsafe { IsWindowVisible(hwnd(h)) != 0 }
+    }
+
+    /// Shows an ordinary (not topmost) window above the others, restored if
+    /// minimized and moved back onto a display if none shows it. With
+    /// `activate`, also makes it foreground; `maximize` always does.
+    pub fn show_window(h: NativeHandle, activate: bool, maximize: bool) {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{HWND_TOP, SW_SHOWMAXIMIZED};
+        restore(h);
+        ensure_on_screen(h);
+        unsafe {
+            if maximize {
+                ShowWindow(hwnd(h), SW_SHOWMAXIMIZED);
+            } else {
+                SetWindowPos(
+                    hwnd(h),
+                    HWND_TOP,
+                    0,
+                    0,
+                    0,
+                    0,
+                    SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW | if activate { 0 } else { SWP_NOACTIVATE },
+                );
+            }
+        }
+        if activate {
+            bring_to_front(h);
+        }
+    }
+
+    /// Moves a window that no display shows (one was unplugged while it was
+    /// hidden) into the nearest display's work area, shrinking it to fit.
+    fn ensure_on_screen(h: NativeHandle) {
+        use windows_sys::Win32::{
+            Graphics::Gdi::{
+                GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITOR_DEFAULTTONULL, MONITORINFO, MonitorFromWindow,
+            },
+            UI::WindowsAndMessaging::SWP_NOZORDER,
+        };
+        unsafe {
+            if !MonitorFromWindow(hwnd(h), MONITOR_DEFAULTTONULL).is_null() {
+                return;
+            }
+            let mut info: MONITORINFO = zeroed();
+            info.cbSize = size_of::<MONITORINFO>() as u32;
+            let Some(r) = rect(h) else { return };
+            if GetMonitorInfoW(MonitorFromWindow(hwnd(h), MONITOR_DEFAULTTONEAREST), &mut info) == 0 {
+                return;
+            }
+            let a = info.rcWork;
+            let width = (r.right - r.left).min(a.right - a.left);
+            let height = (r.bottom - r.top).min(a.bottom - a.top);
+            let x = r.left.clamp(a.left, a.right - width);
+            let y = r.top.clamp(a.top, a.bottom - height);
+            SetWindowPos(hwnd(h), std::ptr::null_mut(), x, y, width, height, SWP_NOZORDER | SWP_NOACTIVATE);
+        }
+    }
+
     /// Restores a minimized window (no-op otherwise).
     pub fn restore(h: NativeHandle) {
         if is_minimized(h) {
@@ -424,7 +484,6 @@ mod imp {
         (unsafe { GetCursorPos(&mut p) } != 0).then_some((p.x, p.y))
     }
 
-    #[allow(dead_code)]
     pub fn rect(h: NativeHandle) -> Option<Rect> {
         use windows_sys::Win32::UI::WindowsAndMessaging::GetWindowRect;
         let mut r: RECT = unsafe { zeroed() };
@@ -459,6 +518,10 @@ mod imp {
     }
     pub fn show(_: NativeHandle, _: bool) {}
     pub fn hide(_: NativeHandle) {}
+    pub fn is_visible(_: NativeHandle) -> bool {
+        false
+    }
+    pub fn show_window(_: NativeHandle, _: bool, _: bool) {}
     pub fn restore(_: NativeHandle) {}
     pub fn work_area(_: NativeHandle) -> Option<(Rect, f32)> {
         None
