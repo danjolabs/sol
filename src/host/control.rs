@@ -11,7 +11,7 @@ use std::{
 use gpui_kit::{App, AsyncApp};
 use serde_json::{Value, json};
 
-use super::{Command, Host, Kind, Place, control_client::SCHEME};
+use super::{Command, Host, WindowType, Place, control_client::SCHEME};
 use crate::revision::Revision;
 
 /// Requests from the pipe thread, each with the channel its reply goes back on.
@@ -79,6 +79,7 @@ fn parse(host: &Host, path: &str) -> Result<Vec<Command>, String> {
         ["app", "show"] => vec![Command::ShowMain(None)],
         ["app", "show", page] => vec![Command::ShowMain(Some(page.to_string()))],
         ["app", "quit"] => vec![Command::Quit],
+        ["app", "restart"] => vec![Command::Restart],
         ["app", "hide-from-capture", "on"] => vec![Command::SetHideFromCapture(true)],
         ["app", "hide-from-capture", "off"] => vec![Command::SetHideFromCapture(false)],
         ["panel", which, action] => {
@@ -103,15 +104,17 @@ fn parse(host: &Host, path: &str) -> Result<Vec<Command>, String> {
                 [] | ["show"] => vec![Command::ShowTool(id)],
                 ["toggle"] => vec![Command::ToggleTool(id)],
                 ["hide"] => vec![Command::HideTool(id)],
-                ["activate"] if tool.kind == Kind::Normal => {
+                ["activate"] if tool.window_type == WindowType::Normal => {
                     return Err(format!("tool `{id}` has its own window, not a panel"));
                 }
                 ["activate"] => vec![Command::Activate(id)],
-                ["pin", _] if tool.kind != Kind::Normal => {
+                ["pin", _] if tool.window_type != WindowType::Normal => {
                     return Err(format!("tool `{id}` is in a panel; only its own window can be pinned"));
                 }
                 ["pin", "on"] => vec![Command::SetToolPinned(id, true)],
                 ["pin", "off"] => vec![Command::SetToolPinned(id, false)],
+                ["window-type", "popup"] => vec![Command::SetToolWindowType(id, WindowType::Popup)],
+                ["window-type", "normal"] => vec![Command::SetToolWindowType(id, WindowType::Normal)],
                 ["focus", "on"] => vec![Command::SetToolFocus(id, true)],
                 ["focus", "off"] => vec![Command::SetToolFocus(id, false)],
                 ["on"] => vec![Command::SetTool(id, true)],

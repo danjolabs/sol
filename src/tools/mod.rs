@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 use gpui_kit::{AnyView, App, Window};
 use serde_json::Value;
 
-use crate::host::{Kind, Place};
+use crate::host::{WindowType, Place};
 
 pub mod browser;
 pub mod pomodoro;
@@ -23,7 +23,7 @@ pub struct Entry {
     /// Where it may be placed; the first is its default.
     pub places: &'static [Place],
     /// How it shows until settings change it.
-    pub kind: Kind,
+    pub window_type: WindowType,
 }
 
 /// A tool's view in a panel.

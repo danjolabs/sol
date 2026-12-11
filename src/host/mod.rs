@@ -155,7 +155,7 @@ impl Place {
 /// How a tool shows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "lowercase")]
-pub enum Kind {
+pub enum WindowType {
     /// In its place's panel, with the other `popup` tools there.
     Popup,
     /// In a window of its own.
@@ -164,20 +164,28 @@ pub enum Kind {
 
 /// The GPUI kind of the window a tool shows in: a `popup` tool's panel, or a
 /// `normal` tool's own window.
-impl From<Kind> for WindowKind {
-    fn from(kind: Kind) -> Self {
-        match kind {
-            Kind::Popup => WindowKind::PopUp,
-            Kind::Normal => WindowKind::Normal,
+impl From<WindowType> for WindowKind {
+    fn from(window_type: WindowType) -> Self {
+        match window_type {
+            WindowType::Popup => WindowKind::PopUp,
+            WindowType::Normal => WindowKind::Normal,
         }
     }
 }
 
-impl Kind {
+impl WindowType {
+    /// As Settings shows it.
+    pub fn label(self) -> &'static str {
+        match self {
+            WindowType::Popup => "Panel",
+            WindowType::Normal => "Own window",
+        }
+    }
+
     pub fn as_str(self) -> &'static str {
         match self {
-            Kind::Popup => "popup",
-            Kind::Normal => "normal",
+            WindowType::Popup => "popup",
+            WindowType::Normal => "normal",
         }
     }
 }
@@ -191,7 +199,9 @@ pub struct ToolInfo {
     /// Where it may be placed.
     pub places: Vec<Place>,
     /// As read at start: changing it takes a restart.
-    pub kind: Kind,
+    pub window_type: WindowType,
+    /// What settings say, which the next start uses.
+    pub window_type_setting: WindowType,
     /// Whether its panel or window takes keyboard focus when it shows this tool.
     pub takes_focus: bool,
     pub enabled: bool,
@@ -218,7 +228,8 @@ impl ToolInfo {
             name: entry.name.into(),
             place: entry.place,
             places: entry.places.to_vec(),
-            kind: entry.kind,
+            window_type: entry.window_type,
+            window_type_setting: entry.window_type,
             takes_focus: false,
             enabled: true,
             loaded: false,
@@ -384,6 +395,12 @@ pub enum Command {
     SetToolFocus(String, bool),
     /// Keeps a `normal` tool's window above other windows, or lets it go.
     SetToolPinned(String, bool),
+    /// The window type a tool gets from the next start.
+    SetToolWindowType(String, WindowType),
+    /// Starts a new Sol once this one has quit.
+    Restart,
+    /// Opens the folder that holds `settings.json` in Explorer.
+    OpenDataFolder,
     /// Shows a tool: its panel with it active, or its window.
     ShowTool(String),
     HideTool(String),
@@ -417,11 +434,15 @@ pub struct SolState {
 pub type Shared = Rc<RefCell<SolState>>;
 
 /// `%APPDATA%\sol` (settings, the scratchpad, tool data).
+/// Given to the Sol a restart starts: it waits for this one to be gone
+/// instead of handing over to it.
+pub const RESTART_ARG: &str = "--restarted";
+
 pub fn data_dir() -> PathBuf {
     std::env::var_os("APPDATA").map(PathBuf::from).unwrap_or_else(|| PathBuf::from(".")).join("sol")
 }
 
-fn settings_path() -> PathBuf {
+pub fn settings_path() -> PathBuf {
     data_dir().join("settings.json")
 }
 
@@ -486,8 +507,9 @@ impl SolState {
             if let Some(focus) = own.focus {
                 p.takes_focus = focus;
             }
-            if let Some(kind) = own.kind {
-                p.kind = kind;
+            if let Some(window_type) = own.window_type {
+                p.window_type = window_type;
+                p.window_type_setting = window_type;
             }
             p.hotkey_setting = own.hotkey;
         }
@@ -512,7 +534,7 @@ impl SolState {
                 ToolSettings {
                     enabled: Some(t.enabled),
                     focus: Some(t.takes_focus),
-                    kind: Some(t.kind),
+                    window_type: Some(t.window_type_setting),
                     place: Some(t.place),
                     hotkey: t.hotkey_setting.clone(),
                 },
@@ -567,7 +589,7 @@ impl SolState {
 
     /// The enabled and loaded `popup` tools in a place's panel, in list order.
     pub fn usable(&self, place: Place) -> impl Iterator<Item = &ToolInfo> {
-        self.tools.iter().filter(move |p| p.kind == Kind::Popup && p.place == place && p.enabled && p.loaded)
+        self.tools.iter().filter(move |p| p.window_type == WindowType::Popup && p.place == place && p.enabled && p.loaded)
     }
 
     pub fn active_takes_focus(&self, place: Place) -> bool {
@@ -586,7 +608,8 @@ impl SolState {
                 "name": p.name,
                 "place": p.place.as_str(),
                 "places": p.places.iter().map(|p| p.as_str()).collect::<Vec<_>>(),
-                "kind": p.kind.as_str(),
+                "window_type": p.window_type.as_str(),
+                "window_type_after_restart": p.window_type_setting.as_str(),
                 "takes_focus": p.takes_focus,
                 "enabled": p.enabled,
                 "loaded": p.loaded,
@@ -662,7 +685,7 @@ fn panel_options(cx: &App) -> WindowOptions {
     WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(bounds)),
         titlebar: None,
-        kind: Kind::Popup.into(),
+        kind: WindowType::Popup.into(),
         focus: false,
         show: false,
         is_movable: false,
@@ -695,7 +718,7 @@ pub fn start(
     let opening_main = open_main_window(&state, &tools, cx);
     let opening_panels = Place::ALL.map(|place| open_panel(&state, place, cx));
     let normal: Vec<String> =
-        state.borrow().tools.iter().filter(|t| t.kind == Kind::Normal).map(|t| t.id.clone()).collect();
+        state.borrow().tools.iter().filter(|t| t.window_type == WindowType::Normal).map(|t| t.id.clone()).collect();
     let opening_tools: Vec<_> = normal.into_iter().map(|id| open_tool_window(&state, id, cx)).collect();
 
     cx.spawn(async move |cx| {
@@ -1067,8 +1090,8 @@ impl Host {
         if info.loaded {
             return;
         }
-        let into = match info.kind {
-            Kind::Popup => {
+        let into = match info.window_type {
+            WindowType::Popup => {
                 let panel = self.panel(info.place);
                 let root = panel.root.clone();
                 let _ = panel.window.update(cx, |_, window, cx| {
@@ -1080,7 +1103,7 @@ impl Host {
                 });
                 format!("the {}", info.place.label())
             }
-            Kind::Normal => {
+            WindowType::Normal => {
                 let Some(tw) = self.tool_window(id) else {
                     self.state.borrow_mut().log(format!("{id} has no window"));
                     return;
@@ -1110,12 +1133,12 @@ impl Host {
             return;
         }
         self.sync_tools(cx);
-        match info.kind {
-            Kind::Popup => self.panel(info.place).root.update(cx, |root, cx| {
+        match info.window_type {
+            WindowType::Popup => self.panel(info.place).root.update(cx, |root, cx| {
                 root.views.remove(id);
                 cx.notify();
             }),
-            Kind::Normal => {
+            WindowType::Normal => {
                 if let Some(hwnd) = info.hwnd {
                     win::hide(hwnd);
                 }
@@ -1199,7 +1222,7 @@ impl Host {
                     .state
                     .borrow()
                     .tool(&id)
-                    .filter(|p| p.kind == Kind::Popup && p.enabled && p.loaded)
+                    .filter(|p| p.window_type == WindowType::Popup && p.enabled && p.loaded)
                     .map(|p| p.place);
                 if let Some(place) = place {
                     self.state.borrow_mut().panel_mut(place).active = id;
@@ -1302,6 +1325,26 @@ impl Host {
                 }
                 self.show_main(cx);
             }
+            Command::SetToolWindowType(id, window_type) => {
+                let mut s = self.state.borrow_mut();
+                let Some(tool) = s.tool_mut(&id) else { return };
+                tool.window_type_setting = window_type;
+                s.save_settings();
+                s.revision.bump();
+            }
+            Command::OpenDataFolder => {
+                if let Err(error) = win::open_folder(&data_dir()) {
+                    self.state.borrow_mut().log(format!("{} not opened: {error}", data_dir().display()));
+                }
+            }
+            Command::Restart => {
+                let exe = std::env::current_exe().and_then(|exe| std::process::Command::new(exe).arg(RESTART_ARG).spawn());
+                if let Err(error) = exe {
+                    self.state.borrow_mut().log(format!("not restarted: {error}"));
+                    return;
+                }
+                self.handle(Command::Quit, cx);
+            }
             Command::Quit => {
                 self.sync_tools(cx);
                 win::remove_tray();
@@ -1323,7 +1366,7 @@ impl Host {
             self.state.borrow_mut().log(format!("{id} can't be placed in the {}", place.label()));
             return;
         }
-        if info.kind == Kind::Normal {
+        if info.window_type == WindowType::Normal {
             let mut s = self.state.borrow_mut();
             s.tool_mut(id).unwrap().place = place;
             s.save_settings();
@@ -1357,19 +1400,19 @@ impl Host {
             self.state.borrow_mut().log(format!("{id} is off"));
             return;
         }
-        match info.kind {
-            Kind::Popup => {
+        match info.window_type {
+            WindowType::Popup => {
                 self.handle(Command::Activate(id.to_string()), cx);
                 self.summon(info.place, cx);
             }
-            Kind::Normal => self.show_tool_window(id, info.takes_focus, cx),
+            WindowType::Normal => self.show_tool_window(id, info.takes_focus, cx),
         }
     }
 
     fn hide_tool(&self, id: &str, cx: &mut App) {
         let Some(info) = self.state.borrow().tool(id).cloned() else { return };
-        match info.kind {
-            Kind::Popup => {
+        match info.window_type {
+            WindowType::Popup => {
                 let showing = {
                     let s = self.state.borrow();
                     let panel = s.panel(info.place);
@@ -1379,7 +1422,7 @@ impl Host {
                     self.dismiss(info.place, cx);
                 }
             }
-            Kind::Normal => {
+            WindowType::Normal => {
                 if let Some(hwnd) = info.hwnd {
                     win::hide(hwnd);
                 }
@@ -1391,14 +1434,14 @@ impl Host {
 
     fn toggle_tool(&self, id: &str, cx: &mut App) {
         let Some(info) = self.state.borrow().tool(id).cloned() else { return };
-        let showing = match info.kind {
-            Kind::Popup => {
+        let showing = match info.window_type {
+            WindowType::Popup => {
                 let s = self.state.borrow();
                 let panel = s.panel(info.place);
                 panel.shown && panel.active == id
             }
             // A window that took focus and lost it comes back to the front instead.
-            Kind::Normal => info.hwnd.is_some_and(|hwnd| {
+            WindowType::Normal => info.hwnd.is_some_and(|hwnd| {
                 win::is_visible(hwnd)
                     && !win::is_minimized(hwnd)
                     && (!info.takes_focus || win::foreground() == Some(hwnd))

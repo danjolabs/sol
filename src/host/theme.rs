@@ -14,3 +14,7 @@ pub const SOLID: u32 = 0x18181b;
 pub const SOLID_FOREGROUND: u32 = 0xfafafa;
 pub const ERROR: u32 = 0xdc2626;
 pub const ON: u32 = 0x30a46c;
+/// Something waiting on the user, such as a restart.
+pub const NOTICE: u32 = 0xfff7ed;
+pub const NOTICE_BORDER: u32 = 0xfed7aa;
+pub const NOTICE_FOREGROUND: u32 = 0x7c2d12;

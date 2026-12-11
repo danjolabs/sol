@@ -6,7 +6,7 @@ use std::{collections::BTreeMap, path::Path};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::host::{Kind, Place};
+use crate::host::{WindowType, Place};
 
 const SCHEMA_FILE: &str = "settings.schema.json";
 
@@ -53,7 +53,8 @@ pub struct ToolSettings {
     /// `popup`: in its place's panel, on top of other apps. `normal`: a window
     /// of its own, with a taskbar button. Applied on restart.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub kind: Option<Kind>,
+    #[serde(alias = "kind")]
+    pub window_type: Option<WindowType>,
     /// A `popup` tool's panel; where a `normal` tool's window first opens.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub place: Option<Place>,
@@ -187,23 +188,26 @@ mod tests {
     fn reads_tool_settings() {
         let file: SettingsFile = serde_json::from_str(
             r#"{ "tools": { "scratchpad": { "kind": "normal", "place": "right", "hotkey": "Ctrl+Alt+S", "focus": true },
-                            "browser": { "enabled": false } } }"#,
+                            "browser": { "enabled": false, "window_type": "normal" } } }"#,
         )
         .unwrap();
         let scratchpad = &file.tools["scratchpad"];
-        assert_eq!(scratchpad.kind, Some(Kind::Normal));
+        assert_eq!(scratchpad.window_type, Some(WindowType::Normal));
         assert_eq!(scratchpad.place, Some(Place::Right));
         assert_eq!(scratchpad.hotkey.as_deref(), Some("Ctrl+Alt+S"));
         assert_eq!(scratchpad.enabled, None);
         assert_eq!(scratchpad.focus, Some(true));
         assert_eq!(file.tools["browser"].focus, None);
         assert_eq!(file.tools["browser"].enabled, Some(false));
+        assert_eq!(file.tools["browser"].window_type, Some(WindowType::Normal));
     }
 
     #[test]
-    fn rejects_an_unknown_place_or_kind() {
+    fn rejects_an_unknown_place_or_window_type() {
         assert!(serde_json::from_str::<SettingsFile>(r#"{ "tools": { "scratchpad": { "place": "middle" } } }"#).is_err());
-        assert!(serde_json::from_str::<SettingsFile>(r#"{ "tools": { "scratchpad": { "kind": "dialog" } } }"#).is_err());
+        assert!(
+            serde_json::from_str::<SettingsFile>(r#"{ "tools": { "scratchpad": { "window_type": "dialog" } } }"#).is_err()
+        );
     }
 
     #[test]
@@ -216,7 +220,7 @@ mod tests {
             ToolSettings {
                 enabled: Some(true),
                 focus: Some(false),
-                kind: Some(Kind::Popup),
+                window_type: Some(WindowType::Popup),
                 place: Some(Place::Right),
                 hotkey: None,
             },
@@ -224,7 +228,7 @@ mod tests {
         let text = serde_json::to_string(&file).unwrap();
         assert!(!text.contains("plugin_places"));
         assert!(!text.contains("tool_places"));
-        assert!(text.contains(r#""tools":{"scratchpad":{"enabled":true,"focus":false,"kind":"popup","place":"right"}}"#), "{text}");
+        assert!(text.contains(r#""tools":{"scratchpad":{"enabled":true,"focus":false,"window_type":"popup","place":"right"}}"#), "{text}");
     }
 
     #[test]

@@ -10,7 +10,7 @@ use gpui_kit::{
 };
 
 use super::{
-    Command, Kind, Panel, Shared,
+    Command, WindowType, Panel, Shared,
     files::state::{WindowMode, WindowState},
     main_window::title_bar,
     theme,
@@ -101,7 +101,7 @@ pub fn options(title: &str, bounds: Bounds<Pixels>, display_id: Option<DisplayId
             appears_transparent: cfg!(any(windows, target_os = "macos")),
             traffic_light_position: cfg!(target_os = "macos").then(|| point(px(12.), px(12.))),
         }),
-        kind: Kind::Normal.into(),
+        kind: WindowType::Normal.into(),
         focus: false,
         show: false,
         display_id,

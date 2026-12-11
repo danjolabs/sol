@@ -16,7 +16,7 @@ use wry::{WebContext, WebViewBuilder};
 
 use super::{Entry, Tool, ToolView};
 use crate::{
-    host::{Kind, Place, data_dir},
+    host::{WindowType, Place, data_dir},
     revision::Revision,
 };
 
@@ -55,7 +55,7 @@ pub fn tool(saved: Option<&Value>) -> Tool {
             name: "Browser",
             place: Place::Right,
             places: &[Place::Left, Place::Right],
-            kind: Kind::Popup,
+            window_type: WindowType::Popup,
         },
         view: Box::new(move |window, cx| Rc::new(cx.new(|cx| Browser::new(state.clone(), window, cx)))),
         page: None,

@@ -15,7 +15,7 @@ use gpui_kit::{
 };
 
 use super::{Entry, Page, Tool, ToolView};
-use crate::{host::{Kind, Place}, native, revision::Revision};
+use crate::{host::{WindowType, Place}, native, revision::Revision};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Phase {
@@ -158,7 +158,7 @@ pub fn tool() -> Tool {
             place: Place::Top,
             // A short bar.
             places: &[Place::Top, Place::Bottom],
-            kind: Kind::Popup,
+            window_type: WindowType::Popup,
         },
         view: Box::new(move |_, cx| Rc::new(cx.new(|cx| PomodoroView::new(view_timer.clone(), false, cx)))),
         page: Some(Page {

@@ -381,6 +381,10 @@ mod imp {
         }
     }
 
+    pub fn open_folder(path: &std::path::Path) -> std::io::Result<()> {
+        std::process::Command::new("explorer").arg(path).spawn().map(|_| ())
+    }
+
     pub fn is_visible(h: NativeHandle) -> bool {
         use windows_sys::Win32::UI::WindowsAndMessaging::IsWindowVisible;
         unsafe { IsWindowVisible(hwnd(h)) != 0 }
@@ -534,6 +538,9 @@ mod imp {
     }
     pub fn show(_: NativeHandle, _: bool) {}
     pub fn hide(_: NativeHandle) {}
+    pub fn open_folder(_: &std::path::Path) -> std::io::Result<()> {
+        Err(std::io::Error::other("opening a folder is Windows-only"))
+    }
     pub fn is_visible(_: NativeHandle) -> bool {
         false
     }

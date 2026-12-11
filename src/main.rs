@@ -40,6 +40,16 @@ fn main() {
         }
         _ => {}
     }
+    if args.first().map(String::as_str) == Some(host::RESTART_ARG) {
+        // The Sol that started this one is quitting; its hotkeys and control
+        // pipe are free once it is gone.
+        for _ in 0..100 {
+            if control_client::request("state").is_err() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+    }
     // A `sol://` URL goes to the running instance; with none running, it runs
     // once this one is up. Without a URL, a running instance shows its main window.
     let startup_command = args.iter().find(|a| control_client::is_url(a)).cloned();

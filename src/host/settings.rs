@@ -10,7 +10,7 @@ use gpui_kit::{
     px, rgb, rgba,
 };
 
-use super::{Command, Kind, Panel, Place, Shared, ToolInfo, theme};
+use super::{Command, Panel, Place, Shared, ToolInfo, WindowType, settings_path, theme};
 
 /// The panels column, and the map in it (16:9).
 const PANELS_WIDTH: f32 = 470.;
@@ -156,32 +156,32 @@ impl SettingsView {
             toggle("hide-from-capture".into(), hidden, send(state, Command::SetHideFromCapture(!hidden))),
             false,
         );
+        let file = setting_row(
+            "Settings file",
+            Some(&settings_path().display().to_string()),
+            button("open-folder", "Open folder", false, send(state, Command::OpenDataFolder)),
+            false,
+        );
+        let restart = setting_row(
+            "Restart Sol",
+            Some("Applies what waits for a restart, such as a tool's window type."),
+            button("restart", "Restart", false, send(state, Command::Restart)),
+            false,
+        );
         let quit = setting_row(
             "Quit Sol",
             Some("Closing this window keeps Sol running in the tray. Quitting stops the hotkeys and panels."),
-            div()
-                .id("quit")
-                .h(px(28.))
-                .px(px(14.))
-                .flex()
-                .items_center()
-                .rounded(px(6.))
-                .text_size(px(12.))
-                .bg(rgb(theme::CHROME))
-                .border_1()
-                .border_color(rgb(theme::BORDER))
-                .text_color(rgb(theme::ERROR))
-                .hover(|style| style.bg(rgb(theme::RAISED)))
-                .on_click(send(state, Command::Quit))
-                .child("Quit")
-                .into_any_element(),
+            button("quit", "Quit", true, send(state, Command::Quit)),
             false,
         );
         section(
             "General",
             "Applies to all of Sol.",
             None,
-            vec![group(None, None, vec![capture, quit]).into_any_element()],
+            vec![
+                group(None, None, vec![capture]).into_any_element(),
+                group(None, None, vec![file, restart, quit]).into_any_element(),
+            ],
         )
     }
 
@@ -208,7 +208,13 @@ impl SettingsView {
             &tool.name,
             "Off takes it out of its panel or hides its window.",
             Some(toggle(format!("tool-{id}"), tool.enabled, send(&self.state, Command::SetTool(id.clone(), !tool.enabled)))),
-            vec![group(Some("In Sol"), None, tool_rows(&self.state, tool)).into_any_element()],
+            [
+                (tool.window_type_setting != tool.window_type).then(|| restart_banner(&self.state, tool)),
+                Some(group(Some("In Sol"), None, tool_rows(&self.state, tool)).into_any_element()),
+            ]
+            .into_iter()
+            .flatten()
+            .collect(),
         )
     }
 
@@ -348,10 +354,14 @@ impl SettingsView {
 /// A tool's settings that belong to Sol: how and where it shows, and its hotkey.
 fn tool_rows(state: &Shared, t: &ToolInfo) -> Vec<AnyElement> {
     let id = &t.id;
-    let window_type = match t.kind {
-        Kind::Popup => "Panel",
-        Kind::Normal => "Own window",
-    };
+    let window_types = div().flex().gap(px(4.)).children([WindowType::Popup, WindowType::Normal].map(|window_type| {
+        segment(
+            format!("window-type-{id}-{}", window_type.as_str()),
+            window_type.label(),
+            t.window_type_setting == window_type,
+            send(state, Command::SetToolWindowType(id.clone(), window_type)),
+        )
+    }));
     let places = div().flex().gap(px(4.)).children(Place::ALL.map(|place| {
         let key = format!("place-{id}-{}", place.as_str());
         if t.places.contains(&place) {
@@ -360,9 +370,9 @@ fn tool_rows(state: &Shared, t: &ToolInfo) -> Vec<AnyElement> {
             disabled_segment(key, place.short_label())
         }
     }));
-    let place_detail = match t.kind {
-        Kind::Popup => "The panel it shows in.",
-        Kind::Normal => "Where its own window first opens.",
+    let place_detail = match t.window_type {
+        WindowType::Popup => "The panel it shows in.",
+        WindowType::Normal => "Where its own window first opens.",
     };
     let (hotkey, hotkey_detail, hotkey_failed) = match (&t.hotkey, &t.hotkey_error) {
         (Some(chord), _) => (chord.clone(), "Shows and hides it. Set in settings.json, applied on restart.".into(), false),
@@ -372,8 +382,8 @@ fn tool_rows(state: &Shared, t: &ToolInfo) -> Vec<AnyElement> {
     vec![
         setting_row(
             "Window type",
-            Some("In a panel with other tools, or a window of its own. Set in settings.json, applied on restart."),
-            value_text(window_type.into()),
+            Some("In a panel with other tools, or a window of its own. Applies on restart."),
+            window_types.into_any_element(),
             false,
         ),
         setting_row("Place", Some(place_detail), places.into_any_element(), false),
@@ -385,6 +395,52 @@ fn tool_rows(state: &Shared, t: &ToolInfo) -> Vec<AnyElement> {
         ),
         setting_row("Hotkey", Some(&hotkey_detail), value_text(hotkey), hotkey_failed),
     ]
+}
+
+/// Says a tool's window type changes on restart, with a button for it.
+fn restart_banner(state: &Shared, t: &ToolInfo) -> AnyElement {
+    div()
+        .px(px(14.))
+        .py(px(10.))
+        .flex()
+        .items_center()
+        .justify_between()
+        .gap(px(12.))
+        .rounded(px(8.))
+        .border_1()
+        .border_color(rgb(theme::NOTICE_BORDER))
+        .bg(rgb(theme::NOTICE))
+        .text_size(px(13.))
+        .text_color(rgb(theme::NOTICE_FOREGROUND))
+        .child(format!("Window type changes to {} when Sol restarts.", t.window_type_setting.label()))
+        .child(button(format!("restart-{}", t.id), "Restart now", false, send(state, Command::Restart)))
+        .into_any_element()
+}
+
+/// A plain text button; `danger` for one that stops something.
+fn button(
+    id: impl Into<SharedString>,
+    label: &'static str,
+    danger: bool,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> AnyElement {
+    div()
+        .id(id.into())
+        .flex_none()
+        .h(px(28.))
+        .px(px(14.))
+        .flex()
+        .items_center()
+        .rounded(px(6.))
+        .text_size(px(12.))
+        .bg(rgb(theme::CHROME))
+        .border_1()
+        .border_color(rgb(theme::BORDER))
+        .text_color(rgb(if danger { theme::ERROR } else { theme::FOREGROUND }))
+        .hover(|style| style.bg(rgb(theme::RAISED)))
+        .on_click(on_click)
+        .child(label)
+        .into_any_element()
 }
 
 /// A read-only value on the right of a row.
