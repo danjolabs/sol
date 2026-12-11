@@ -15,6 +15,7 @@ mod control;
 pub mod control_client;
 mod main_window;
 mod settings;
+mod settings_file;
 mod theme;
 mod panel;
 
@@ -41,6 +42,7 @@ use crate::{
 };
 pub use control::unregister_scheme;
 use panel::PanelRoot;
+use settings_file::{PanelSettings, SettingsFile};
 
 /// Default sizes, logical px.
 pub const SIDE_WIDTH: f32 = 380.;
@@ -52,7 +54,8 @@ pub const MIN_HEIGHT: f32 = 120.;
 pub const MAX_HEIGHT: f32 = 1000.;
 pub const MAX_MARGIN: f32 = 400.;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "lowercase")]
 pub enum Place {
     Left,
     Right,
@@ -335,37 +338,38 @@ impl SolState {
 
     /// Panels, hotkeys and tool places from `%APPDATA%\sol\settings.json` (PRD H9).
     fn load_settings(&mut self) {
-        let Some(saved) =
-            std::fs::read_to_string(settings_path()).ok().and_then(|s| serde_json::from_str::<Value>(&s).ok())
-        else {
-            return;
+        if let Err(error) = SettingsFile::write_schema(&data_dir()) {
+            self.log(format!("settings schema not written: {error}"));
+        }
+        let saved = match SettingsFile::read(&settings_path()) {
+            Ok(Some(saved)) => saved,
+            Ok(None) => return,
+            Err(error) => {
+                self.log(error);
+                return;
+            }
         };
         for panel in &mut self.panels {
-            let v = &saved["panels"][panel.place.as_str()];
-            panel.enabled = v["enabled"].as_bool().unwrap_or(true);
-            panel.margin_x = (v["margin_x"].as_f64().unwrap_or(0.) as f32).clamp(0., MAX_MARGIN);
-            panel.margin_y = (v["margin_y"].as_f64().unwrap_or(0.) as f32).clamp(0., MAX_MARGIN);
-            if let Some(w) = v["width"].as_f64() {
-                panel.width = (w as f32).clamp(MIN_WIDTH, MAX_WIDTH);
+            let v = saved.panels.get(panel.place);
+            panel.enabled = v.enabled;
+            panel.margin_x = v.margin_x.clamp(0., MAX_MARGIN);
+            panel.margin_y = v.margin_y.clamp(0., MAX_MARGIN);
+            if let Some(w) = v.width {
+                panel.width = w.clamp(MIN_WIDTH, MAX_WIDTH);
             }
-            if let Some(h) = v["height"].as_f64() {
-                panel.height = (h as f32).clamp(MIN_HEIGHT, MAX_HEIGHT);
+            if let Some(h) = v.height {
+                panel.height = h.clamp(MIN_HEIGHT, MAX_HEIGHT);
             }
-            panel.hotkey_setting = v["hotkey"].as_str().map(str::to_string);
-            if let Some(active) = v["active"].as_str() {
-                panel.active = active.into();
+            panel.hotkey_setting = v.hotkey.clone();
+            if let Some(active) = &v.active {
+                panel.active = active.clone();
             }
         }
-        // Settings saved before tools were renamed from plugins use the old keys.
-        let either = |key: &str, old: &str, id: &str| {
-            let v = &saved[key][id];
-            if v.is_null() { saved[old][id].clone() } else { v.clone() }
-        };
         for p in &mut self.tools {
-            if let Some(place) = either("tool_places", "plugin_places", &p.id).as_str().and_then(Place::parse) {
+            if let Some(&place) = saved.tool_places.get(&p.id).or(saved.plugin_places.get(&p.id)) {
                 p.place = place;
             }
-            if let Some(on) = either("tools_enabled", "plugins_enabled", &p.id).as_bool() {
+            if let Some(&on) = saved.tools_enabled.get(&p.id).or(saved.plugins_enabled.get(&p.id)) {
                 p.enabled = on;
             }
         }
@@ -373,32 +377,24 @@ impl SolState {
     }
 
     fn save_settings(&self) {
-        let panels: serde_json::Map<String, Value> = self
-            .panels
-            .iter()
-            .map(|p| {
-                let mut v = json!({
-                    "enabled": p.enabled,
-                    "margin_x": p.margin_x,
-                    "margin_y": p.margin_y,
-                    "width": p.width,
-                    "height": p.height,
-                    "active": p.active,
-                });
-                if let Some(hotkey) = &p.hotkey_setting {
-                    v["hotkey"] = json!(hotkey);
-                }
-                (p.place.as_str().to_string(), v)
-            })
-            .collect();
-        let places: serde_json::Map<String, Value> =
-            self.tools.iter().map(|p| (p.id.clone(), json!(p.place.as_str()))).collect();
-        let enabled: serde_json::Map<String, Value> =
-            self.tools.iter().map(|p| (p.id.clone(), json!(p.enabled))).collect();
-        let value = json!({ "panels": panels, "tool_places": places, "tools_enabled": enabled });
+        let mut file = SettingsFile::default();
+        for p in &self.panels {
+            *file.panels.get_mut(p.place) = PanelSettings {
+                enabled: p.enabled,
+                width: Some(p.width),
+                height: Some(p.height),
+                margin_x: p.margin_x,
+                margin_y: p.margin_y,
+                hotkey: p.hotkey_setting.clone(),
+                active: Some(p.active.clone()),
+            };
+        }
+        for t in &self.tools {
+            file.tool_places.insert(t.id.clone(), t.place);
+            file.tools_enabled.insert(t.id.clone(), t.enabled);
+        }
         let path = settings_path();
-        let _ = std::fs::create_dir_all(data_dir());
-        if let Err(error) = std::fs::write(&path, serde_json::to_string_pretty(&value).unwrap()) {
+        if let Err(error) = file.write(&path) {
             eprintln!("sol: could not write {}: {error}", path.display());
         }
     }

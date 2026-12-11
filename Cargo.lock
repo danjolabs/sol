@@ -7005,6 +7005,8 @@ dependencies = [
  "gpui-kit",
  "gpui-webview",
  "raw-window-handle",
+ "schemars",
+ "serde",
  "serde_json",
  "windows-sys 0.61.2",
  "wry",
