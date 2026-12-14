@@ -100,5 +100,9 @@ pub struct Tool {
 
 /// Every tool, in list order, each with its part of the last `state.json`.
 pub fn all(saved: &BTreeMap<String, Value>) -> Vec<Tool> {
-    vec![scratchpad::tool(), pomodoro::tool(), browser::tool(saved.get("browser"))]
+    vec![
+        scratchpad::tool(),
+        pomodoro::tool(),
+        browser::tool(saved.get("browser")),
+    ]
 }

@@ -14,15 +14,16 @@ mod imp {
     use windows_sys::Win32::{
         Foundation::{HWND, POINT, RECT},
         Graphics::Dwm::{
-            DWMWA_BORDER_COLOR, DWMWA_COLOR_NONE, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_DONOTROUND,
-            DwmSetWindowAttribute,
+            DWMWA_BORDER_COLOR, DWMWA_COLOR_NONE, DWMWA_WINDOW_CORNER_PREFERENCE,
+            DWMWCP_DONOTROUND, DwmSetWindowAttribute,
         },
         Graphics::Gdi::ClientToScreen,
         System::Diagnostics::Debug::MessageBeep,
         UI::WindowsAndMessaging::{
-            GWL_EXSTYLE, GWL_STYLE, GetClientRect, GetWindowLongPtrW, MB_ICONASTERISK, SWP_FRAMECHANGED,
-            SWP_NOACTIVATE, SWP_NOZORDER, SetWindowLongPtrW, SetWindowPos, WS_BORDER, WS_CAPTION, WS_DLGFRAME,
-            SetWindowDisplayAffinity, WDA_EXCLUDEFROMCAPTURE, WDA_NONE, WS_EX_WINDOWEDGE, WS_POPUP, WS_THICKFRAME,
+            GWL_EXSTYLE, GWL_STYLE, GetClientRect, GetWindowLongPtrW, MB_ICONASTERISK,
+            SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOZORDER, SetWindowDisplayAffinity,
+            SetWindowLongPtrW, SetWindowPos, WDA_EXCLUDEFROMCAPTURE, WDA_NONE, WS_BORDER,
+            WS_CAPTION, WS_DLGFRAME, WS_EX_WINDOWEDGE, WS_POPUP, WS_THICKFRAME,
         },
     };
 
@@ -49,7 +50,8 @@ mod imp {
             ClientToScreen(h, &mut origin);
 
             let style = GetWindowLongPtrW(h, GWL_STYLE) as u32;
-            let style = (style & !(WS_CAPTION | WS_THICKFRAME | WS_BORDER | WS_DLGFRAME)) | WS_POPUP;
+            let style =
+                (style & !(WS_CAPTION | WS_THICKFRAME | WS_BORDER | WS_DLGFRAME)) | WS_POPUP;
             SetWindowLongPtrW(h, GWL_STYLE, style as isize);
             let ex = GetWindowLongPtrW(h, GWL_EXSTYLE) as u32 & !WS_EX_WINDOWEDGE;
             SetWindowLongPtrW(h, GWL_EXSTYLE, ex as isize);
@@ -71,14 +73,23 @@ mod imp {
                 size_of_val(&corners) as u32,
             );
             let border = DWMWA_COLOR_NONE;
-            DwmSetWindowAttribute(h, DWMWA_BORDER_COLOR as u32, (&raw const border).cast(), size_of_val(&border) as u32);
+            DwmSetWindowAttribute(
+                h,
+                DWMWA_BORDER_COLOR as u32,
+                (&raw const border).cast(),
+                size_of_val(&border) as u32,
+            );
         }
     }
 
     /// Hides it from every capture, the user's own screenshots included, not
     /// only screen sharing. `WDA_EXCLUDEFROMCAPTURE` needs Windows 10 2004.
     pub fn set_hidden_from_capture(own: NativeHandle, hidden: bool) -> bool {
-        let affinity = if hidden { WDA_EXCLUDEFROMCAPTURE } else { WDA_NONE };
+        let affinity = if hidden {
+            WDA_EXCLUDEFROMCAPTURE
+        } else {
+            WDA_NONE
+        };
         unsafe { SetWindowDisplayAffinity(hwnd(own), affinity) != 0 }
     }
 

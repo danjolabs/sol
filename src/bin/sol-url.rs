@@ -12,7 +12,9 @@ fn main() {
     if control_client::request(&url).is_ok() {
         return;
     }
-    let Ok(exe) = std::env::current_exe() else { return };
+    let Ok(exe) = std::env::current_exe() else {
+        return;
+    };
     let mut command = std::process::Command::new(exe.with_file_name("sol.exe"));
     command.arg(&url);
     #[cfg(windows)]

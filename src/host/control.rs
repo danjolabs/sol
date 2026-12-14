@@ -11,7 +11,7 @@ use std::{
 use gpui_kit::{App, AsyncApp};
 use serde_json::{Value, json};
 
-use super::{Command, Host, WindowType, Place, control_client::SCHEME};
+use super::{Command, Host, Place, WindowType, control_client::SCHEME};
 use crate::revision::Revision;
 
 /// Requests from the pipe thread, each with the channel its reply goes back on.
@@ -109,12 +109,16 @@ fn parse(host: &Host, path: &str) -> Result<Vec<Command>, String> {
                 }
                 ["activate"] => vec![Command::Activate(id)],
                 ["pin", _] if tool.window_type != WindowType::Normal => {
-                    return Err(format!("tool `{id}` is in a panel; only its own window can be pinned"));
+                    return Err(format!(
+                        "tool `{id}` is in a panel; only its own window can be pinned"
+                    ));
                 }
                 ["pin", "on"] => vec![Command::SetToolPinned(id, true)],
                 ["pin", "off"] => vec![Command::SetToolPinned(id, false)],
                 ["window-type", "popup"] => vec![Command::SetToolWindowType(id, WindowType::Popup)],
-                ["window-type", "normal"] => vec![Command::SetToolWindowType(id, WindowType::Normal)],
+                ["window-type", "normal"] => {
+                    vec![Command::SetToolWindowType(id, WindowType::Normal)]
+                }
                 ["focus", "on"] => vec![Command::SetToolFocus(id, true)],
                 ["focus", "off"] => vec![Command::SetToolFocus(id, false)],
                 ["on"] => vec![Command::SetTool(id, true)],
@@ -141,7 +145,8 @@ mod imp {
     use windows_sys::Win32::{
         Foundation::{CloseHandle, ERROR_PIPE_CONNECTED, GetLastError, INVALID_HANDLE_VALUE},
         Storage::FileSystem::{
-            FILE_FLAG_FIRST_PIPE_INSTANCE, FlushFileBuffers, PIPE_ACCESS_DUPLEX, ReadFile, WriteFile,
+            FILE_FLAG_FIRST_PIPE_INSTANCE, FlushFileBuffers, PIPE_ACCESS_DUPLEX, ReadFile,
+            WriteFile,
         },
         System::Pipes::{
             ConnectNamedPipe, CreateNamedPipeW, DisconnectNamedPipe, PIPE_READMODE_BYTE,
@@ -213,7 +218,13 @@ mod imp {
         while !out.contains(&b'\n') && out.len() < 4096 {
             let mut read = 0u32;
             let ok = unsafe {
-                ReadFile(pipe, buf.as_mut_ptr(), buf.len() as u32, &mut read, std::ptr::null_mut())
+                ReadFile(
+                    pipe,
+                    buf.as_mut_ptr(),
+                    buf.len() as u32,
+                    &mut read,
+                    std::ptr::null_mut(),
+                )
             };
             if ok == 0 || read == 0 {
                 break;
@@ -229,7 +240,13 @@ mod imp {
         while !bytes.is_empty() {
             let mut written = 0u32;
             let ok = unsafe {
-                WriteFile(pipe, bytes.as_ptr(), bytes.len() as u32, &mut written, std::ptr::null_mut())
+                WriteFile(
+                    pipe,
+                    bytes.as_ptr(),
+                    bytes.len() as u32,
+                    &mut written,
+                    std::ptr::null_mut(),
+                )
             };
             if ok == 0 || written == 0 {
                 return;
@@ -243,7 +260,9 @@ mod imp {
     /// Points `sol://` (per user, no admin) at the protocol handler
     /// next to the running exe, unless it already does. Returns what it did.
     pub fn register_scheme() -> Result<String, String> {
-        use windows_sys::Win32::System::Registry::{HKEY_CURRENT_USER, REG_SZ, RRF_RT_REG_SZ, RegGetValueW, RegSetKeyValueW};
+        use windows_sys::Win32::System::Registry::{
+            HKEY_CURRENT_USER, REG_SZ, RRF_RT_REG_SZ, RegGetValueW, RegSetKeyValueW,
+        };
         let exe = std::env::current_exe().map_err(|e| e.to_string())?;
         let handler = exe.with_file_name("sol-url.exe");
         if !handler.exists() {
@@ -271,7 +290,10 @@ mod imp {
         if found {
             let len = current.iter().position(|&c| c == 0).unwrap_or(0);
             if String::from_utf16_lossy(&current[..len]) == command {
-                return Ok(format!("{SCHEME}:// already points at {}", handler.display()));
+                return Ok(format!(
+                    "{SCHEME}:// already points at {}",
+                    handler.display()
+                ));
             }
         }
         let set = |key: &str, name: Option<&str>, value: &str| {
@@ -288,7 +310,14 @@ mod imp {
                     (value.len() * 2) as u32,
                 )
             };
-            if status == 0 { Ok(()) } else { Err(format!("RegSetKeyValueW {key:?}: {status}", key = String::from_utf16_lossy(&key))) }
+            if status == 0 {
+                Ok(())
+            } else {
+                Err(format!(
+                    "RegSetKeyValueW {key:?}: {status}",
+                    key = String::from_utf16_lossy(&key)
+                ))
+            }
         };
         set(KEY, None, "URL:Sol")?;
         set(KEY, Some("URL Protocol"), "")?;

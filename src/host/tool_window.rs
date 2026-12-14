@@ -4,13 +4,14 @@
 use std::rc::Rc;
 
 use gpui_kit::{
-    App, Bounds, Context, DisplayId, FocusHandle, InteractiveElement as _, IntoElement, ParentElement as _, Pixels,
-    Point, Render, SharedString, StatefulInteractiveElement as _, Styled as _, TitlebarOptions, Window, WindowBounds,
-    WindowOptions, div, point, prelude::FluentBuilder as _, px, rgb, rgba, size,
+    App, Bounds, Context, DisplayId, FocusHandle, InteractiveElement as _, IntoElement,
+    ParentElement as _, Pixels, Point, Render, SharedString, StatefulInteractiveElement as _,
+    Styled as _, TitlebarOptions, Window, WindowBounds, WindowOptions, div, point,
+    prelude::FluentBuilder as _, px, rgb, rgba, size,
 };
 
 use super::{
-    Command, WindowType, Panel, Shared,
+    Command, Panel, Shared, WindowType,
     files::state::{WindowMode, WindowState},
     main_window::title_bar,
 };
@@ -26,7 +27,13 @@ pub struct ToolRoot {
 
 impl ToolRoot {
     pub fn new(state: Shared, id: String, title: SharedString, cx: &mut Context<Self>) -> Self {
-        Self { state, id, title, view: None, focus: cx.focus_handle() }
+        Self {
+            state,
+            id,
+            title,
+            view: None,
+            focus: cx.focus_handle(),
+        }
     }
 
     /// Under the tool: the pin, on the right.
@@ -44,9 +51,21 @@ impl ToolRoot {
             // Segoe Fluent Icons: Unpin while pinned, Pin otherwise.
             .font_family("Segoe Fluent Icons")
             .text_size(px(12.))
-            .text_color(rgb(if pinned { theme::FOREGROUND } else { theme::MUTED }))
-            .hover(|style| style.bg(rgba(theme::HOVER)).text_color(rgb(theme::FOREGROUND)))
-            .on_click(move |_, _, _| state.borrow_mut().push(Command::SetToolPinned(id.clone(), !pinned)))
+            .text_color(rgb(if pinned {
+                theme::FOREGROUND
+            } else {
+                theme::MUTED
+            }))
+            .hover(|style| {
+                style
+                    .bg(rgba(theme::HOVER))
+                    .text_color(rgb(theme::FOREGROUND))
+            })
+            .on_click(move |_, _, _| {
+                state
+                    .borrow_mut()
+                    .push(Command::SetToolPinned(id.clone(), !pinned))
+            })
             .child(if pinned { "\u{E77A}" } else { "\u{E718}" });
         div()
             .h(px(24.))
@@ -77,13 +96,15 @@ impl Render for ToolRoot {
             .bg(rgb(theme::BACKGROUND))
             .text_color(rgb(theme::FOREGROUND))
             .child(title_bar(self.title.clone()))
-            .child(div().flex_1().min_h_0().overflow_hidden().map(|el| match &self.view {
-                Some(view) => el.child(view.view()),
-                None => el
-                    .p_4()
-                    .text_sm()
-                    .text_color(rgb(theme::DIM))
-                    .child("This tool is off. Turn it on in Sol's Settings."),
+            .child(div().flex_1().min_h_0().overflow_hidden().map(|el| {
+                match &self.view {
+                    Some(view) => el.child(view.view()),
+                    None => el
+                        .p_4()
+                        .text_sm()
+                        .text_color(rgb(theme::DIM))
+                        .child("This tool is off. Turn it on in Sol's Settings."),
+                }
             }))
             .child(self.bottom_bar())
     }
@@ -92,7 +113,11 @@ impl Render for ToolRoot {
 /// Opened hidden; `ToolRoot` draws the title bar. Maximized and fullscreen are
 /// applied when it is first shown: GPUI applies them to a hidden window only
 /// through `activate_window`, which also sends a synthetic Alt press.
-pub fn options(title: &str, bounds: Bounds<Pixels>, display_id: Option<DisplayId>) -> WindowOptions {
+pub fn options(
+    title: &str,
+    bounds: Bounds<Pixels>,
+    display_id: Option<DisplayId>,
+) -> WindowOptions {
     WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(bounds)),
         titlebar: Some(TitlebarOptions {
@@ -114,22 +139,33 @@ pub fn options(title: &str, bounds: Bounds<Pixels>, display_id: Option<DisplayId
 /// if no display shows any of it; else where its place's panel would be.
 /// The display matters: GPUI moves bounds that aren't on the display it is
 /// given to that display's default spot.
-pub fn placement(saved: Option<&WindowState>, panel: &Panel, cx: &App) -> (Bounds<Pixels>, Option<DisplayId>) {
+pub fn placement(
+    saved: Option<&WindowState>,
+    panel: &Panel,
+    cx: &App,
+) -> (Bounds<Pixels>, Option<DisplayId>) {
     let displays = cx.displays();
     if let Some(saved) = saved {
-        let bounds = Bounds::new(point(px(saved.x), px(saved.y)), size(px(saved.width), px(saved.height)));
+        let bounds = Bounds::new(
+            point(px(saved.x), px(saved.y)),
+            size(px(saved.width), px(saved.height)),
+        );
         if let Some(display) = displays.iter().find(|d| d.bounds().intersects(&bounds)) {
             return (bounds, Some(display.id()));
         }
         let center = bounds.center();
-        let nearest =
-            displays.iter().min_by(|a, b| distance(center, a.bounds()).total_cmp(&distance(center, b.bounds())));
+        let nearest = displays
+            .iter()
+            .min_by(|a, b| distance(center, a.bounds()).total_cmp(&distance(center, b.bounds())));
         if let Some(display) = nearest {
             return (clamp(bounds, display.visible_bounds()), Some(display.id()));
         }
     }
     let Some(display) = cx.primary_display() else {
-        return (Bounds::centered(None, size(px(panel.width), px(600.)), cx), None);
+        return (
+            Bounds::centered(None, size(px(panel.width), px(600.)), cx),
+            None,
+        );
     };
     let area = display.visible_bounds();
     let logical = win::Rect {
@@ -150,7 +186,10 @@ pub fn placement(saved: Option<&WindowState>, panel: &Panel, cx: &App) -> (Bound
 fn distance(p: Point<Pixels>, r: Bounds<Pixels>) -> f32 {
     let (x, y) = (f32::from(p.x), f32::from(p.y));
     let (left, top) = (f32::from(r.origin.x), f32::from(r.origin.y));
-    let (right, bottom) = (left + f32::from(r.size.width), top + f32::from(r.size.height));
+    let (right, bottom) = (
+        left + f32::from(r.size.width),
+        top + f32::from(r.size.height),
+    );
     let dx = (left - x).max(0.).max(x - right);
     let dy = (top - y).max(0.).max(y - bottom);
     dx * dx + dy * dy
@@ -160,8 +199,16 @@ fn distance(p: Point<Pixels>, r: Bounds<Pixels>) -> f32 {
 fn clamp(b: Bounds<Pixels>, area: Bounds<Pixels>) -> Bounds<Pixels> {
     let width = b.size.width.min(area.size.width);
     let height = b.size.height.min(area.size.height);
-    let x = b.origin.x.max(area.origin.x).min(area.origin.x + area.size.width - width);
-    let y = b.origin.y.max(area.origin.y).min(area.origin.y + area.size.height - height);
+    let x = b
+        .origin
+        .x
+        .max(area.origin.x)
+        .min(area.origin.x + area.size.width - width);
+    let y = b
+        .origin
+        .y
+        .max(area.origin.y)
+        .min(area.origin.y + area.size.height - height);
     Bounds::new(point(x, y), size(width, height))
 }
 

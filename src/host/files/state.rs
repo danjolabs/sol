@@ -57,7 +57,10 @@ fn path() -> PathBuf {
 
 impl StateFile {
     pub fn read() -> Self {
-        std::fs::read_to_string(path()).ok().and_then(|text| serde_json::from_str(&text).ok()).unwrap_or_default()
+        std::fs::read_to_string(path())
+            .ok()
+            .and_then(|text| serde_json::from_str(&text).ok())
+            .unwrap_or_default()
     }
 
     /// Takes the window states out of the tools' parts.
@@ -81,7 +84,10 @@ impl StateFile {
                 value = Value::Object(Default::default());
             }
             if let Some(object) = value.as_object_mut() {
-                object.insert(WINDOW_KEY.into(), serde_json::to_value(window).expect("plain JSON"));
+                object.insert(
+                    WINDOW_KEY.into(),
+                    serde_json::to_value(window).expect("plain JSON"),
+                );
             }
         }
         if !value.is_null() {
@@ -106,21 +112,42 @@ mod tests {
     #[test]
     fn round_trips_panels_and_tools() {
         let mut file = StateFile::default();
-        file.panels.insert(Place::Left, PanelState { active: Some("scratchpad".into()) });
-        file.tools.insert("browser".into(), serde_json::json!({ "url": "https://example.com" }));
+        file.panels.insert(
+            Place::Left,
+            PanelState {
+                active: Some("scratchpad".into()),
+            },
+        );
+        file.tools.insert(
+            "browser".into(),
+            serde_json::json!({ "url": "https://example.com" }),
+        );
         let text = file.to_text();
         assert!(text.contains(r#""left""#), "{text}");
         let back: StateFile = serde_json::from_str(&text).unwrap();
-        assert_eq!(back.panels[&Place::Left].active.as_deref(), Some("scratchpad"));
+        assert_eq!(
+            back.panels[&Place::Left].active.as_deref(),
+            Some("scratchpad")
+        );
         assert_eq!(back.tools["browser"]["url"], "https://example.com");
     }
 
     #[test]
     fn keeps_window_state_apart_from_the_tool() {
-        let window =
-            WindowState { mode: WindowMode::Maximized, pinned: true, x: 10., y: 20., width: 400., height: 600. };
+        let window = WindowState {
+            mode: WindowMode::Maximized,
+            pinned: true,
+            x: 10.,
+            y: 20.,
+            width: 400.,
+            height: 600.,
+        };
         let mut file = StateFile::default();
-        file.insert_tool("browser", Some(serde_json::json!({ "url": "https://example.com" })), Some(&window));
+        file.insert_tool(
+            "browser",
+            Some(serde_json::json!({ "url": "https://example.com" })),
+            Some(&window),
+        );
         file.insert_tool("scratchpad", None, Some(&window));
         file.insert_tool("pomodoro", None, None);
         let text = file.to_text();
@@ -131,6 +158,9 @@ mod tests {
         let windows = back.take_windows();
         assert_eq!(windows["browser"], window);
         assert_eq!(windows["scratchpad"], window);
-        assert_eq!(back.tools["browser"], serde_json::json!({ "url": "https://example.com" }));
+        assert_eq!(
+            back.tools["browser"],
+            serde_json::json!({ "url": "https://example.com" })
+        );
     }
 }

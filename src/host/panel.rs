@@ -5,8 +5,9 @@ use std::{collections::HashMap, rc::Rc};
 
 use gpui_kit::{
     AnyElement, AppContext as _, Context, CursorStyle, DragMoveEvent, EmptyView, FocusHandle,
-    FontWeight, InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton, ParentElement as _, Render,
-    SharedString, StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _, px, rgb,
+    FontWeight, InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton,
+    ParentElement as _, Render, SharedString, StatefulInteractiveElement as _, Styled as _, Window,
+    div, prelude::FluentBuilder as _, px, rgb,
 };
 
 use super::{Command, Place, Shared};
@@ -67,7 +68,13 @@ pub struct PanelRoot {
 
 impl PanelRoot {
     pub fn new(state: Shared, place: Place, cx: &mut Context<Self>) -> Self {
-        Self { state, place, views: HashMap::new(), focus: cx.focus_handle(), drag: None }
+        Self {
+            state,
+            place,
+            views: HashMap::new(),
+            focus: cx.focus_handle(),
+            drag: None,
+        }
     }
 
     fn push(&self, command: Command) {
@@ -81,7 +88,13 @@ impl PanelRoot {
             return;
         };
         let scale = win::work_area(hwnd).map_or(1., |(_, scale)| scale);
-        self.drag = Some(Drag { edge, cursor, width: panel.width, height: panel.height, scale });
+        self.drag = Some(Drag {
+            edge,
+            cursor,
+            width: panel.width,
+            height: panel.height,
+            scale,
+        });
     }
 
     /// Follows the cursor in screen coordinates (the window moves under it)
@@ -90,7 +103,10 @@ impl PanelRoot {
         let (Some(d), Some((x, y))) = (self.drag, win::cursor_pos()) else {
             return;
         };
-        let (dx, dy) = ((x - d.cursor.0) as f32 / d.scale, (y - d.cursor.1) as f32 / d.scale);
+        let (dx, dy) = (
+            (x - d.cursor.0) as f32 / d.scale,
+            (y - d.cursor.1) as f32 / d.scale,
+        );
         let factor = if self.place.is_side() { 1. } else { 2. };
         let (width, height) = match d.edge {
             Edge::Left => (d.width - dx * factor, d.height),
@@ -114,7 +130,11 @@ impl PanelRoot {
             let panel = s.panel(self.place);
             (panel.width, panel.height)
         };
-        self.push(Command::SetSize { place: self.place, width, height });
+        self.push(Command::SetSize {
+            place: self.place,
+            width,
+            height,
+        });
     }
 
     fn handle(&self, edge: Edge, cx: &mut Context<Self>) -> AnyElement {
@@ -131,10 +151,30 @@ impl PanelRoot {
             )
             .on_drag(Resize, |_, _, _, cx| cx.new(|_| EmptyView));
         match edge {
-            Edge::Left => bar.top_0().bottom_0().left_0().w(px(HANDLE)).cursor(CursorStyle::ResizeLeftRight),
-            Edge::Right => bar.top_0().bottom_0().right_0().w(px(HANDLE)).cursor(CursorStyle::ResizeLeftRight),
-            Edge::Top => bar.left_0().right_0().top_0().h(px(HANDLE)).cursor(CursorStyle::ResizeUpDown),
-            Edge::Bottom => bar.left_0().right_0().bottom_0().h(px(HANDLE)).cursor(CursorStyle::ResizeUpDown),
+            Edge::Left => bar
+                .top_0()
+                .bottom_0()
+                .left_0()
+                .w(px(HANDLE))
+                .cursor(CursorStyle::ResizeLeftRight),
+            Edge::Right => bar
+                .top_0()
+                .bottom_0()
+                .right_0()
+                .w(px(HANDLE))
+                .cursor(CursorStyle::ResizeLeftRight),
+            Edge::Top => bar
+                .left_0()
+                .right_0()
+                .top_0()
+                .h(px(HANDLE))
+                .cursor(CursorStyle::ResizeUpDown),
+            Edge::Bottom => bar
+                .left_0()
+                .right_0()
+                .bottom_0()
+                .h(px(HANDLE))
+                .cursor(CursorStyle::ResizeUpDown),
         }
         .into_any_element()
     }
@@ -169,7 +209,10 @@ impl Render for PanelRoot {
         let place = self.place;
         let s = self.state.borrow();
         let panel = s.panel(place);
-        let tabs: Vec<(String, String)> = s.usable(place).map(|p| (p.id.clone(), p.name.clone())).collect();
+        let tabs: Vec<(String, String)> = s
+            .usable(place)
+            .map(|p| (p.id.clone(), p.name.clone()))
+            .collect();
         let active = panel.active.clone();
         let (hotkey, hotkey_failed) = match (&panel.hotkey, &panel.hotkey_error) {
             (Some(chord), _) => (chord.clone(), false),
@@ -182,7 +225,10 @@ impl Render for PanelRoot {
         let body = self.views.get(&active).map(|view| view.view());
         let state = self.state.clone();
         // Last children, so they sit on top of the tool's view.
-        let handles: Vec<AnyElement> = edges(place).iter().map(|&edge| self.handle(edge, cx)).collect();
+        let handles: Vec<AnyElement> = edges(place)
+            .iter()
+            .map(|&edge| self.handle(edge, cx))
+            .collect();
 
         div()
             .id(SharedString::from(format!("sol-panel-{}", place.as_str())))
@@ -203,9 +249,17 @@ impl Render for PanelRoot {
                 (true, Place::Bottom) => el.border_t_1().border_l_1().border_r_1(),
             })
             .relative()
-            .on_drag_move(cx.listener(|this, _: &DragMoveEvent<Resize>, _, _| this.resize_to_cursor()))
-            .on_mouse_up(MouseButton::Left, cx.listener(|this, _, _, _| this.end_resize()))
-            .on_mouse_up_out(MouseButton::Left, cx.listener(|this, _, _, _| this.end_resize()))
+            .on_drag_move(
+                cx.listener(|this, _: &DragMoveEvent<Resize>, _, _| this.resize_to_cursor()),
+            )
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|this, _, _, _| this.end_resize()),
+            )
+            .on_mouse_up_out(
+                MouseButton::Left,
+                cx.listener(|this, _, _, _| this.end_resize()),
+            )
             // Capture phase: Escape and Ctrl+Tab reach the host before a tool's editor.
             .capture_key_down(cx.listener(|this, event: &KeyDownEvent, _window, cx| {
                 let k = &event.keystroke;
@@ -229,7 +283,13 @@ impl Render for PanelRoot {
                     .bg(rgb(CHROME))
                     .border_b_1()
                     .border_color(rgb(BORDER))
-                    .child(div().px_1().text_sm().font_weight(FontWeight::BOLD).child("Sol"))
+                    .child(
+                        div()
+                            .px_1()
+                            .text_sm()
+                            .font_weight(FontWeight::BOLD)
+                            .child("Sol"),
+                    )
                     .children(tabs.into_iter().map(|(id, name)| {
                         let on = id == active;
                         let state = state.clone();
@@ -242,7 +302,9 @@ impl Render for PanelRoot {
                             .when(on, |el| el.bg(rgb(SELECTED)))
                             .text_color(rgb(if on { FG } else { MUTED }))
                             .hover(|s| s.bg(rgb(SELECTED)))
-                            .on_click(move |_, _, _| state.borrow_mut().push(Command::Activate(id.clone())))
+                            .on_click(move |_, _, _| {
+                                state.borrow_mut().push(Command::Activate(id.clone()))
+                            })
                             .child(name)
                     }))
                     .child(div().flex_1())
@@ -253,13 +315,15 @@ impl Render for PanelRoot {
                             .child(hotkey),
                     ),
             )
-            .child(div().flex_1().min_h_0().overflow_hidden().map(|el| match body {
-                Some(view) => el.child(view),
-                None => el
-                    .p_4()
-                    .text_sm()
-                    .text_color(rgb(MUTED))
-                    .child("No tool here. Turn one on or move one here in Sol's Settings."),
+            .child(div().flex_1().min_h_0().overflow_hidden().map(|el| {
+                match body {
+                    Some(view) => el.child(view),
+                    None => el
+                        .p_4()
+                        .text_sm()
+                        .text_color(rgb(MUTED))
+                        .child("No tool here. Turn one on or move one here in Sol's Settings."),
+                }
             }))
             .children(handles)
     }

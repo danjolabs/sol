@@ -2,17 +2,17 @@
 //! that has one, then Settings) and the page. Closing it leaves Sol running.
 
 use gpui_kit::{
-    AnyElement, AnyView, AppContext as _, Context, InteractiveElement as _, IntoElement, ParentElement as _, Render,
-    SharedString, StatefulInteractiveElement as _, Styled as _, Window, WindowControlArea, div,
-    prelude::FluentBuilder as _, px, rgb, rgba,
+    AnyElement, AnyView, AppContext as _, Context, InteractiveElement as _, IntoElement,
+    ParentElement as _, Render, SharedString, StatefulInteractiveElement as _, Styled as _, Window,
+    WindowControlArea, div, prelude::FluentBuilder as _, px, rgb, rgba,
 };
 
 mod settings;
 
 use super::Shared;
+use crate::tools::Tool;
 use crate::ui::theme;
 use settings::SettingsView;
-use crate::tools::Tool;
 
 struct PageEntry {
     /// A tool id, or `settings`.
@@ -36,16 +36,29 @@ impl MainView {
             .iter()
             .filter_map(|tool| {
                 let page = tool.page.as_ref()?;
-                Some(PageEntry { id: tool.entry.id, label: page.label, view: (page.make)(window, cx) })
+                Some(PageEntry {
+                    id: tool.entry.id,
+                    label: page.label,
+                    view: (page.make)(window, cx),
+                })
             })
             .collect();
         // Last: the nav pins it to the bottom.
         let own_settings = tools
             .iter()
-            .filter_map(|tool| Some((tool.entry.id.to_string(), (tool.settings.as_ref()?.view)(window, cx))))
+            .filter_map(|tool| {
+                Some((
+                    tool.entry.id.to_string(),
+                    (tool.settings.as_ref()?.view)(window, cx),
+                ))
+            })
             .collect();
         let settings = cx.new(|cx| SettingsView::new(state.clone(), own_settings, cx));
-        pages.push(PageEntry { id: "settings", label: "Settings", view: settings.into() });
+        pages.push(PageEntry {
+            id: "settings",
+            label: "Settings",
+            view: settings.into(),
+        });
 
         // Asked for a page while open (tray → Settings).
         let revision = state.borrow().revision.clone();
@@ -60,7 +73,12 @@ impl MainView {
         })
         .detach();
 
-        let mut this = Self { state, pages, page: 0, seen_request: 0 };
+        let mut this = Self {
+            state,
+            pages,
+            page: 0,
+            seen_request: 0,
+        };
         // Opened for a page (tray → Settings): start there.
         this.follow_request(cx);
         this
@@ -159,7 +177,13 @@ pub(super) fn title_bar(title: SharedString) -> impl IntoElement {
         .border_b_1()
         .border_color(rgb(theme::BORDER))
         .when(cfg!(target_os = "macos"), |el| {
-            el.child(div().window_control_area(WindowControlArea::Drag).w(px(80.)).h_full().flex_none())
+            el.child(
+                div()
+                    .window_control_area(WindowControlArea::Drag)
+                    .w(px(80.))
+                    .h_full()
+                    .flex_none(),
+            )
         })
         .child(
             div()
@@ -174,9 +198,24 @@ pub(super) fn title_bar(title: SharedString) -> impl IntoElement {
                 .child(title),
         )
         .when(cfg!(windows), |el| {
-            el.child(caption(WindowControlArea::Min, "\u{E921}", theme::HOVER, theme::FOREGROUND))
-                .child(caption(WindowControlArea::Max, "\u{E922}", theme::HOVER, theme::FOREGROUND))
-                .child(caption(WindowControlArea::Close, "\u{E8BB}", 0xc42b1cff, 0xffffff))
+            el.child(caption(
+                WindowControlArea::Min,
+                "\u{E921}",
+                theme::HOVER,
+                theme::FOREGROUND,
+            ))
+            .child(caption(
+                WindowControlArea::Max,
+                "\u{E922}",
+                theme::HOVER,
+                theme::FOREGROUND,
+            ))
+            .child(caption(
+                WindowControlArea::Close,
+                "\u{E8BB}",
+                0xc42b1cff,
+                0xffffff,
+            ))
         })
 }
 
@@ -205,7 +244,14 @@ impl Render for MainView {
                             .border_color(rgb(theme::BORDER))
                             .child(self.nav(cx)),
                     )
-                    .child(div().flex_1().min_w_0().h_full().overflow_hidden().child(page)),
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .h_full()
+                            .overflow_hidden()
+                            .child(page),
+                    ),
             )
     }
 }

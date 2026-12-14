@@ -5,16 +5,19 @@
 use std::{collections::HashMap, rc::Rc};
 
 use gpui_kit::{
-    AnyElement, AnyView, App, ClickEvent, Context, FocusHandle, FontWeight, KeyDownEvent, Modifiers,
-    ModifiersChangedEvent, ScrollHandle, Subscription, InteractiveElement as _, IntoElement, ParentElement as _,
-    Render, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _,
-    px, rgb, rgba,
+    AnyElement, AnyView, App, ClickEvent, Context, FocusHandle, FontWeight,
+    InteractiveElement as _, IntoElement, KeyDownEvent, Modifiers, ModifiersChangedEvent,
+    ParentElement as _, Render, ScrollHandle, SharedString, StatefulInteractiveElement as _,
+    Styled as _, Subscription, Window, div, prelude::FluentBuilder as _, px, rgb, rgba,
 };
 
 use crate::host::{Command, Panel, Place, Shared, ToolInfo, WindowType, settings_path};
 use crate::{
     platform::win::Chord,
-    ui::{OnChange, theme, Steps, button, disabled_segment, fixed_button, group, segment, setting_row, stepper, toggle},
+    ui::{
+        OnChange, Steps, button, disabled_segment, fixed_button, group, segment, setting_row,
+        stepper, theme, toggle,
+    },
 };
 
 /// The panels column, and the map in it (16:9).
@@ -74,7 +77,11 @@ pub struct SettingsView {
 }
 
 impl SettingsView {
-    pub fn new(state: Shared, own_settings: HashMap<String, AnyView>, cx: &mut Context<Self>) -> Self {
+    pub fn new(
+        state: Shared,
+        own_settings: HashMap<String, AnyView>,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let revision = state.borrow().revision.clone();
         cx.spawn(async move |this, cx| {
             let mut seen = revision.get();
@@ -106,7 +113,12 @@ impl SettingsView {
         }
     }
 
-    fn start_recording(&mut self, target: HotkeyTarget, window: &mut Window, cx: &mut Context<Self>) {
+    fn start_recording(
+        &mut self,
+        target: HotkeyTarget,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if self.recording.is_none() {
             self.state.borrow_mut().push(Command::PauseHotkeys(true));
         }
@@ -125,14 +137,18 @@ impl SettingsView {
 
     /// Takes the first chord pressed with Ctrl, Alt or Win; Escape alone cancels.
     fn record_key(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) {
-        let Some(target) = self.recording.clone() else { return };
+        let Some(target) = self.recording.clone() else {
+            return;
+        };
         cx.stop_propagation();
         let keystroke = &event.keystroke;
         if keystroke.key == "escape" && !keystroke.modifiers.modified() {
             self.stop_recording(cx);
             return;
         }
-        let Some(label) = chord_label(&keystroke.modifiers, &keystroke.key) else { return };
+        let Some(label) = chord_label(&keystroke.modifiers, &keystroke.key) else {
+            return;
+        };
         if Chord::parse(&label).is_err() {
             return;
         }
@@ -159,7 +175,11 @@ impl SettingsView {
         let recording = self.recording.as_ref() == Some(&target);
         let text = if recording {
             let held = held_label(&self.held);
-            if held.is_empty() { "Press a chord…".into() } else { held }
+            if held.is_empty() {
+                "Press a chord…".into()
+            } else {
+                held
+            }
         } else {
             chord.unwrap_or_else(|| "None".into())
         };
@@ -180,11 +200,15 @@ impl SettingsView {
                     el.border_color(rgb(theme::FOCUS))
                         .text_color(rgb(theme::FOCUS))
                         .track_focus(&self.recorder)
-                        .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| this.record_key(event, cx)))
-                        .on_modifiers_changed(cx.listener(|this, event: &ModifiersChangedEvent, _, cx| {
-                            this.held = event.modifiers;
-                            cx.notify();
+                        .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
+                            this.record_key(event, cx)
                         }))
+                        .on_modifiers_changed(cx.listener(
+                            |this, event: &ModifiersChangedEvent, _, cx| {
+                                this.held = event.modifiers;
+                                cx.notify();
+                            },
+                        ))
                 } else {
                     el.border_color(rgb(theme::BORDER))
                 }
@@ -195,35 +219,76 @@ impl SettingsView {
                 .on_click(cx.listener(|this, _, _, cx| this.stop_recording(cx)))
         } else {
             let target = target.clone();
-            fixed_button(format!("hotkey-change-{key}"), "Change", true)
-                .on_click(cx.listener(move |this, _, window, cx| this.start_recording(target.clone(), window, cx)))
+            fixed_button(format!("hotkey-change-{key}"), "Change", true).on_click(cx.listener(
+                move |this, _, window, cx| this.start_recording(target.clone(), window, cx),
+            ))
         };
         let (clear_label, clear_command) = clear;
         let clear = match clear_command.filter(|_| !recording) {
-            Some(command) => fixed_button(format!("hotkey-clear-{key}"), clear_label, true).on_click(send(&self.state, command)),
+            Some(command) => fixed_button(format!("hotkey-clear-{key}"), clear_label, true)
+                .on_click(send(&self.state, command)),
             None => fixed_button(format!("hotkey-clear-{key}"), clear_label, false),
         };
-        div().flex().flex_none().gap(px(8.)).items_center().child(field).child(change).child(clear).into_any_element()
+        div()
+            .flex()
+            .flex_none()
+            .gap(px(8.))
+            .items_center()
+            .child(field)
+            .child(change)
+            .child(clear)
+            .into_any_element()
     }
 
     fn tool_hotkey_row(&self, t: &ToolInfo, cx: &mut Context<Self>) -> AnyElement {
-        let (detail, failed) = hotkey_detail(&t.hotkey_rejected, &t.hotkey, &t.hotkey_error, "Shows and hides it.");
-        let clear = t.hotkey_setting.is_some().then(|| Command::SetToolHotkey(t.id.clone(), None));
-        let control = self.hotkey_control(HotkeyTarget::Tool(t.id.clone()), t.hotkey.clone(), ("Clear", clear), cx);
+        let (detail, failed) = hotkey_detail(
+            &t.hotkey_rejected,
+            &t.hotkey,
+            &t.hotkey_error,
+            "Shows and hides it.",
+        );
+        let clear = t
+            .hotkey_setting
+            .is_some()
+            .then(|| Command::SetToolHotkey(t.id.clone(), None));
+        let control = self.hotkey_control(
+            HotkeyTarget::Tool(t.id.clone()),
+            t.hotkey.clone(),
+            ("Clear", clear),
+            cx,
+        );
         setting_row("Hotkey", Some(&detail), control, failed)
     }
 
     fn panel_hotkey_row(&self, p: &Panel, cx: &mut Context<Self>) -> AnyElement {
-        let (detail, failed) = hotkey_detail(&p.hotkey_rejected, &p.hotkey, &p.hotkey_error, "Shows and hides it.");
-        let reset = p.hotkey_setting.is_some().then_some(Command::SetPanelHotkey(p.place, None));
-        let control = self.hotkey_control(HotkeyTarget::Panel(p.place), p.hotkey.clone(), ("Default", reset), cx);
+        let (detail, failed) = hotkey_detail(
+            &p.hotkey_rejected,
+            &p.hotkey,
+            &p.hotkey_error,
+            "Shows and hides it.",
+        );
+        let reset = p
+            .hotkey_setting
+            .is_some()
+            .then_some(Command::SetPanelHotkey(p.place, None));
+        let control = self.hotkey_control(
+            HotkeyTarget::Panel(p.place),
+            p.hotkey.clone(),
+            ("Default", reset),
+            cx,
+        );
         setting_row("Hotkey", Some(&detail), control, failed)
     }
 }
 
 /// A hotkey row's description: why the last change was refused, else why no
 /// chord is registered, else `normal`. True when it is a failure.
-fn hotkey_detail(rejected: &Option<String>, chord: &Option<String>, error: &Option<String>, normal: &str) -> (String, bool) {
+fn hotkey_detail(
+    rejected: &Option<String>,
+    chord: &Option<String>,
+    error: &Option<String>,
+    normal: &str,
+) -> (String, bool) {
     match (rejected, chord, error) {
         (Some(why), _, _) => (format!("Not changed: {why}"), true),
         (None, None, Some(why)) => (format!("Not registered: {why}"), true),
@@ -233,10 +298,15 @@ fn hotkey_detail(rejected: &Option<String>, chord: &Option<String>, error: &Opti
 
 /// `Ctrl+Shift+Alt+Win+` as far as they are held.
 fn held_label(m: &Modifiers) -> String {
-    [(m.control, "Ctrl+"), (m.shift, "Shift+"), (m.alt, "Alt+"), (m.platform, "Win+")]
-        .into_iter()
-        .filter_map(|(on, name)| on.then_some(name))
-        .collect()
+    [
+        (m.control, "Ctrl+"),
+        (m.shift, "Shift+"),
+        (m.alt, "Alt+"),
+        (m.platform, "Win+"),
+    ]
+    .into_iter()
+    .filter_map(|(on, name)| on.then_some(name))
+    .collect()
 }
 
 /// A chord as settings write it, e.g. `Ctrl+Alt+S`. None without Ctrl, Alt or
@@ -245,11 +315,18 @@ fn chord_label(m: &Modifiers, key: &str) -> Option<String> {
     if !(m.control || m.alt || m.platform) {
         return None;
     }
-    let key = if key.len() == 1 || key.strip_prefix('f').is_some_and(|n| n.parse::<u32>().is_ok()) {
+    let key = if key.len() == 1
+        || key
+            .strip_prefix('f')
+            .is_some_and(|n| n.parse::<u32>().is_ok())
+    {
         key.to_uppercase()
     } else {
         let mut chars = key.chars();
-        chars.next().map(|c| c.to_uppercase().chain(chars).collect()).unwrap_or_default()
+        chars
+            .next()
+            .map(|c| c.to_uppercase().chain(chars).collect())
+            .unwrap_or_default()
     };
     Some(format!("{}{key}", held_label(m)))
 }
@@ -269,7 +346,9 @@ fn send(state: &Shared, command: Command) -> impl Fn(&ClickEvent, &mut Window, &
 impl Render for SettingsView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if self.blur.is_none() {
-            self.blur = Some(cx.on_blur(&self.recorder, window, |this, _, cx| this.stop_recording(cx)));
+            self.blur = Some(cx.on_blur(&self.recorder, window, |this, _, cx| {
+                this.stop_recording(cx)
+            }));
         }
         let tools = self.state.borrow().tools.clone();
         if let Section::Tool(id) = &self.section
@@ -280,7 +359,10 @@ impl Render for SettingsView {
         // General's parts are direct children of the scrolling page, so the
         // list can scroll to each by index.
         let parts = match self.section.clone() {
-            Section::General(_) => vec![self.configuration().into_any_element(), self.panels(cx).into_any_element()],
+            Section::General(_) => vec![
+                self.configuration().into_any_element(),
+                self.panels(cx).into_any_element(),
+            ],
             Section::Tool(id) => match tools.iter().find(|t| t.id == id) {
                 Some(tool) => vec![self.tool_section(tool, cx).into_any_element()],
                 None => Vec::new(),
@@ -312,7 +394,12 @@ impl SettingsView {
     fn section_list(&self, tools: &[ToolInfo], cx: &mut Context<Self>) -> impl IntoElement {
         // An entry that opens `section`; `on` highlights it, `indent` puts it
         // under the page above it.
-        let item = |key: String, section: Section, label: String, indent: bool, on: bool, cx: &mut Context<Self>| {
+        let item = |key: String,
+                    section: Section,
+                    label: String,
+                    indent: bool,
+                    on: bool,
+                    cx: &mut Context<Self>| {
             div()
                 .id(SharedString::from(format!("section-{key}")))
                 .pl(px(if indent { 20. } else { 8. }))
@@ -339,7 +426,14 @@ impl SettingsView {
         let part = |part: GeneralPart, label: &str, cx: &mut Context<Self>| {
             let section = Section::General(part);
             let on = self.section == section;
-            item(format!("general-{}", part.index()), section, label.into(), true, on, cx)
+            item(
+                format!("general-{}", part.index()),
+                section,
+                label.into(),
+                true,
+                on,
+                cx,
+            )
         };
         div()
             .id("settings-sections")
@@ -355,8 +449,15 @@ impl SettingsView {
             .border_r_1()
             .border_color(rgb(theme::BORDER))
             .child(
-                item("general".into(), Section::General(GeneralPart::Configuration), "General".into(), false, false, cx)
-                    .when(general, |el| el.text_color(rgb(theme::FOREGROUND))),
+                item(
+                    "general".into(),
+                    Section::General(GeneralPart::Configuration),
+                    "General".into(),
+                    false,
+                    false,
+                    cx,
+                )
+                .when(general, |el| el.text_color(rgb(theme::FOREGROUND))),
             )
             .child(part(GeneralPart::Configuration, "Configuration", cx))
             .child(part(GeneralPart::Panels, "Panels", cx))
@@ -372,7 +473,14 @@ impl SettingsView {
             .children(tools.iter().map(|t| {
                 let section = Section::Tool(t.id.clone());
                 let on = self.section == section;
-                item(format!("tool-{}", t.id), section, t.name.clone(), false, on, cx)
+                item(
+                    format!("tool-{}", t.id),
+                    section,
+                    t.name.clone(),
+                    false,
+                    on,
+                    cx,
+                )
             }))
     }
 
@@ -381,14 +489,25 @@ impl SettingsView {
         let hidden = self.state.borrow().hide_from_capture;
         let capture = setting_row(
             "Hide from screen capture",
-            Some("Screen sharing in calls, recorders and screenshots show what is behind Sol's panels and tool windows."),
-            toggle("hide-from-capture".into(), hidden, send(state, Command::SetHideFromCapture(!hidden))),
+            Some(
+                "Screen sharing in calls, recorders and screenshots show what is behind Sol's panels and tool windows.",
+            ),
+            toggle(
+                "hide-from-capture".into(),
+                hidden,
+                send(state, Command::SetHideFromCapture(!hidden)),
+            ),
             false,
         );
         let file = setting_row(
             "Settings file",
             Some(&settings_path().display().to_string()),
-            button("open-folder", "Open folder", false, send(state, Command::OpenDataFolder)),
+            button(
+                "open-folder",
+                "Open folder",
+                false,
+                send(state, Command::OpenDataFolder),
+            ),
             false,
         );
         let restart = setting_row(
@@ -399,7 +518,9 @@ impl SettingsView {
         );
         let quit = setting_row(
             "Quit Sol",
-            Some("Closing this window keeps Sol running in the tray. Quitting stops the hotkeys and panels."),
+            Some(
+                "Closing this window keeps Sol running in the tray. Quitting stops the hotkeys and panels.",
+            ),
             button("quit", "Quit", true, send(state, Command::Quit)),
             false,
         );
@@ -424,7 +545,8 @@ impl SettingsView {
             None,
             vec![
                 self.panel_map(&panels, cx).into_any_element(),
-                panel_editor(&self.state, panel, self.panel_hotkey_row(panel, cx)).into_any_element(),
+                panel_editor(&self.state, panel, self.panel_hotkey_row(panel, cx))
+                    .into_any_element(),
                 self.panel_list(&panels, cx).into_any_element(),
             ],
         )
@@ -436,13 +558,26 @@ impl SettingsView {
         section(
             &tool.name,
             "Off takes it out of its panel or hides its window.",
-            Some(toggle(format!("tool-{id}"), tool.enabled, send(&self.state, Command::SetTool(id.clone(), !tool.enabled)))),
+            Some(toggle(
+                format!("tool-{id}"),
+                tool.enabled,
+                send(&self.state, Command::SetTool(id.clone(), !tool.enabled)),
+            )),
             [
-                (tool.window_type_setting != tool.window_type).then(|| restart_banner(&self.state, tool)),
-                Some(group(Some("In Sol"), None, tool_rows(&self.state, tool, self.tool_hotkey_row(tool, cx))).into_any_element()),
+                (tool.window_type_setting != tool.window_type)
+                    .then(|| restart_banner(&self.state, tool)),
+                Some(
+                    group(
+                        Some("In Sol"),
+                        None,
+                        tool_rows(&self.state, tool, self.tool_hotkey_row(tool, cx)),
+                    )
+                    .into_any_element(),
+                ),
                 self.own_settings.get(id).map(|view| {
                     let title = format!("{}'s own", tool.name);
-                    group(Some(&title), None, vec![view.clone().into_any_element()]).into_any_element()
+                    group(Some(&title), None, vec![view.clone().into_any_element()])
+                        .into_any_element()
                 }),
             ]
             .into_iter()
@@ -454,8 +589,14 @@ impl SettingsView {
     /// The screen, with each panel's size and each margin in the gap it makes.
     /// Not to scale, so every number has room.
     fn panel_map(&self, panels: &[Panel], cx: &mut Context<Self>) -> impl IntoElement {
-        let (w, h, inset, side, center, spacing) =
-            (PANELS_WIDTH, MAP_HEIGHT, MAP_INSET, MAP_SIDE_WIDTH, MAP_CENTER_HEIGHT, MAP_SPACING);
+        let (w, h, inset, side, center, spacing) = (
+            PANELS_WIDTH,
+            MAP_HEIGHT,
+            MAP_INSET,
+            MAP_SIDE_WIDTH,
+            MAP_CENTER_HEIGHT,
+            MAP_SPACING,
+        );
         let center_left = inset + side + spacing;
         let center_width = w - 2. * center_left;
         // (left, top, width, height) of each panel.
@@ -513,7 +654,11 @@ impl SettingsView {
                     .justify_center()
                     .text_size(px(12.))
                     .bg(rgb(if on { theme::SOLID } else { theme::RAISED }))
-                    .text_color(rgb(if on { theme::SOLID_FOREGROUND } else { theme::MUTED }))
+                    .text_color(rgb(if on {
+                        theme::SOLID_FOREGROUND
+                    } else {
+                        theme::MUTED
+                    }))
                     .when(!p.enabled, |el| el.opacity(0.4))
                     .when(!on, |el| el.hover(|style| style.bg(rgb(theme::BORDER))))
                     .on_click(cx.listener(move |this, _, _, cx| {
@@ -521,7 +666,9 @@ impl SettingsView {
                         cx.notify();
                     }))
                     .child(div().font_weight(FontWeight::SEMIBOLD).child(size))
-                    .when(!p.enabled, |el| el.child(div().text_size(px(11.)).child("off"))),
+                    .when(!p.enabled, |el| {
+                        el.child(div().text_size(px(11.)).child("off"))
+                    }),
             );
             // Margins, in the gaps around the panel, zero included. A side
             // panel's top and bottom margin is one setting, shown on both ends.
@@ -537,7 +684,10 @@ impl SettingsView {
             }
             if place.is_side() {
                 let x = if place == Place::Left { 0. } else { w - inset };
-                map = map.child(label(format!("{}", p.margin_x), (x, inset, inset, h - 2. * inset)));
+                map = map.child(label(
+                    format!("{}", p.margin_x),
+                    (x, inset, inset, h - 2. * inset),
+                ));
             }
         }
         map
@@ -546,8 +696,13 @@ impl SettingsView {
     /// Every panel's hotkey, so all of them show at once. A row also picks the
     /// panel, like the map.
     fn panel_list(&self, panels: &[Panel], cx: &mut Context<Self>) -> impl IntoElement {
-        div().flex().flex_col().rounded(px(8.)).border_1().border_color(rgb(theme::BORDER)).children(
-            panels.iter().map(|p| {
+        div()
+            .flex()
+            .flex_col()
+            .rounded(px(8.))
+            .border_1()
+            .border_color(rgb(theme::BORDER))
+            .children(panels.iter().map(|p| {
                 let place = p.place;
                 let hotkey = match (&p.hotkey, &p.hotkey_error) {
                     (Some(chord), _) => div()
@@ -559,9 +714,14 @@ impl SettingsView {
                         .font_family("Consolas")
                         .text_size(px(11.))
                         .child(SharedString::from(chord.clone())),
-                    (None, error) => div().text_size(px(11.)).text_color(rgb(theme::ERROR)).truncate().child(
-                        SharedString::from(format!("No hotkey: {}", error.as_deref().unwrap_or("not registered"))),
-                    ),
+                    (None, error) => div()
+                        .text_size(px(11.))
+                        .text_color(rgb(theme::ERROR))
+                        .truncate()
+                        .child(SharedString::from(format!(
+                            "No hotkey: {}",
+                            error.as_deref().unwrap_or("not registered")
+                        ))),
                 };
                 div()
                     .id(SharedString::from(format!("panel-row-{}", place.as_str())))
@@ -570,35 +730,51 @@ impl SettingsView {
                     .flex()
                     .gap(px(10.))
                     .items_center()
-                    .when(place != Place::Bottom, |el| el.border_b_1().border_color(rgb(theme::BORDER)))
+                    .when(place != Place::Bottom, |el| {
+                        el.border_b_1().border_color(rgb(theme::BORDER))
+                    })
                     .when(place == self.panel, |el| el.bg(rgba(theme::SELECTED)))
                     .hover(|style| style.bg(rgba(theme::HOVER)))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.panel = place;
                         cx.notify();
                     }))
-                    .child(div().flex_1().min_w_0().text_size(px(13.)).child(place.label_title()))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .text_size(px(13.))
+                            .child(place.label_title()),
+                    )
                     .child(hotkey)
-            }),
-        )
+            }))
     }
 }
 
 /// A tool's settings that belong to Sol: how and where it shows, and its hotkey.
 fn tool_rows(state: &Shared, t: &ToolInfo, hotkey_row: AnyElement) -> Vec<AnyElement> {
     let id = &t.id;
-    let window_types = div().flex().gap(px(4.)).children([WindowType::Popup, WindowType::Normal].map(|window_type| {
-        segment(
-            format!("window-type-{id}-{}", window_type.as_str()),
-            window_type.label(),
-            t.window_type_setting == window_type,
-            send(state, Command::SetToolWindowType(id.clone(), window_type)),
-        )
-    }));
+    let window_types =
+        div()
+            .flex()
+            .gap(px(4.))
+            .children([WindowType::Popup, WindowType::Normal].map(|window_type| {
+                segment(
+                    format!("window-type-{id}-{}", window_type.as_str()),
+                    window_type.label(),
+                    t.window_type_setting == window_type,
+                    send(state, Command::SetToolWindowType(id.clone(), window_type)),
+                )
+            }));
     let places = div().flex().gap(px(4.)).children(Place::ALL.map(|place| {
         let key = format!("place-{id}-{}", place.as_str());
         if t.places.contains(&place) {
-            segment(key, place.short_label(), t.place == place, send(state, Command::SetToolPlace(id.clone(), place)))
+            segment(
+                key,
+                place.short_label(),
+                t.place == place,
+                send(state, Command::SetToolPlace(id.clone(), place)),
+            )
         } else {
             disabled_segment(key, place.short_label())
         }
@@ -614,11 +790,20 @@ fn tool_rows(state: &Shared, t: &ToolInfo, hotkey_row: AnyElement) -> Vec<AnyEle
             window_types.into_any_element(),
             false,
         ),
-        setting_row("Place", Some(place_detail), places.into_any_element(), false),
+        setting_row(
+            "Place",
+            Some(place_detail),
+            places.into_any_element(),
+            false,
+        ),
         setting_row(
             "Takes the keyboard",
             Some("When it shows. Off: the app underneath keeps it until you click in."),
-            toggle(format!("focus-{id}"), t.takes_focus, send(state, Command::SetToolFocus(id.clone(), !t.takes_focus))),
+            toggle(
+                format!("focus-{id}"),
+                t.takes_focus,
+                send(state, Command::SetToolFocus(id.clone(), !t.takes_focus)),
+            ),
             false,
         ),
         hotkey_row,
@@ -640,8 +825,16 @@ fn restart_banner(state: &Shared, t: &ToolInfo) -> AnyElement {
         .bg(rgb(theme::NOTICE))
         .text_size(px(13.))
         .text_color(rgb(theme::NOTICE_FOREGROUND))
-        .child(format!("Window type changes to {} when Sol restarts.", t.window_type_setting.label()))
-        .child(button(format!("restart-{}", t.id), "Restart now", false, send(state, Command::Restart)))
+        .child(format!(
+            "Window type changes to {} when Sol restarts.",
+            t.window_type_setting.label()
+        ))
+        .child(button(
+            format!("restart-{}", t.id),
+            "Restart now",
+            false,
+            send(state, Command::Restart),
+        ))
         .into_any_element()
 }
 
@@ -650,15 +843,27 @@ fn panel_editor(state: &Shared, p: &Panel, hotkey_row: AnyElement) -> impl IntoE
     let place = p.place;
     let limits = place.limits();
     let (width, height, margin_x, margin_y) = (p.width, p.height, p.margin_x, p.margin_y);
-    let size = move |w: f32, h: f32| Command::SetSize { place, width: w, height: h };
-    let margins = move |x: f32, y: f32| Command::SetMargins { place, margin_x: x, margin_y: y };
+    let size = move |w: f32, h: f32| Command::SetSize {
+        place,
+        width: w,
+        height: h,
+    };
+    let margins = move |x: f32, y: f32| Command::SetMargins {
+        place,
+        margin_x: x,
+        margin_y: y,
+    };
     let id = |what: &str| format!("{}-{what}", place.as_str());
 
     let mut rows = vec![
         setting_row(
             "On",
             Some("Off: its hotkey does nothing and it stays hidden."),
-            toggle(format!("panel-on-{}", place.as_str()), p.enabled, send(state, Command::SetPanel(place, !p.enabled))),
+            toggle(
+                format!("panel-on-{}", place.as_str()),
+                p.enabled,
+                send(state, Command::SetPanel(place, !p.enabled)),
+            ),
             false,
         ),
         hotkey_row,
@@ -668,7 +873,12 @@ fn panel_editor(state: &Shared, p: &Panel, hotkey_row: AnyElement) -> impl IntoE
             stepper(
                 id("width"),
                 width,
-                Steps { min: limits.width.0, max: limits.width.1, step: 20., reset: limits.default_width },
+                Steps {
+                    min: limits.width.0,
+                    max: limits.width.1,
+                    step: 20.,
+                    reset: limits.default_width,
+                },
                 push(state, move |w| size(w, height)),
             ),
             false,
@@ -681,7 +891,12 @@ fn panel_editor(state: &Shared, p: &Panel, hotkey_row: AnyElement) -> impl IntoE
             stepper(
                 id("height"),
                 height,
-                Steps { min, max, step: 20., reset: limits.default_height },
+                Steps {
+                    min,
+                    max,
+                    step: 20.,
+                    reset: limits.default_height,
+                },
                 push(state, move |h| size(width, h)),
             ),
             false,
@@ -699,19 +914,33 @@ fn panel_editor(state: &Shared, p: &Panel, hotkey_row: AnyElement) -> impl IntoE
         stepper(
             id("margin-y"),
             margin_y,
-            Steps { min: 0., max: limits.margin_y, step: y_step, reset: 0. },
+            Steps {
+                min: 0.,
+                max: limits.margin_y,
+                step: y_step,
+                reset: 0.,
+            },
             push(state, move |y| margins(margin_x, y)),
         ),
         false,
     ));
     if place.is_side() {
         rows.push(setting_row(
-            if place == Place::Left { "Margin left" } else { "Margin right" },
+            if place == Place::Left {
+                "Margin left"
+            } else {
+                "Margin right"
+            },
             None,
             stepper(
                 id("margin-x"),
                 margin_x,
-                Steps { min: 0., max: limits.margin_x, step: 4., reset: 0. },
+                Steps {
+                    min: 0.,
+                    max: limits.margin_x,
+                    step: 4.,
+                    reset: 0.,
+                },
                 push(state, move |x| margins(x, margin_y)),
             ),
             false,
@@ -722,7 +951,12 @@ fn panel_editor(state: &Shared, p: &Panel, hotkey_row: AnyElement) -> impl IntoE
 
 /// A section's heading and one-line description, with `control` beside them,
 /// then its parts.
-fn section(title: &str, description: &str, control: Option<AnyElement>, parts: Vec<AnyElement>) -> gpui_kit::Div {
+fn section(
+    title: &str,
+    description: &str,
+    control: Option<AnyElement>,
+    parts: Vec<AnyElement>,
+) -> gpui_kit::Div {
     div()
         .max_w(px(720.))
         .flex()

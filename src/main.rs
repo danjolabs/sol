@@ -9,8 +9,8 @@
 
 mod host;
 mod platform;
-mod tools;
 mod revision;
+mod tools;
 mod ui;
 
 use gpui_kit::App;

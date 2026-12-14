@@ -10,8 +10,8 @@
 
 mod control;
 pub mod control_client;
-mod main_window;
 mod files;
+mod main_window;
 mod panel;
 mod tool_window;
 
@@ -25,8 +25,8 @@ use std::{
 };
 
 use gpui_kit::{
-    AnyWindowHandle, App, AppContext as _, AsyncApp, Bounds, Entity, TitlebarOptions,
-    Task, WindowBackgroundAppearance, WindowBounds, WindowKind, WindowOptions, point, px, size,
+    AnyWindowHandle, App, AppContext as _, AsyncApp, Bounds, Entity, Task, TitlebarOptions,
+    WindowBackgroundAppearance, WindowBounds, WindowKind, WindowOptions, point, px, size,
 };
 use serde_json::{Value, json};
 
@@ -35,16 +35,16 @@ use crate::{
         native::{self, NativeHandle},
         win::{self, Chord, Hotkey, Tray, TrayAction},
     },
-    tools::Tool,
     revision::Revision,
+    tools::Tool,
 };
 pub use control::unregister_scheme;
-use panel::PanelRoot;
 pub use files::state::{StateFile, WindowState};
 use files::{
     setting::{PanelSettings, SettingsFile, ToolSettings},
     state::{PanelState, WindowMode},
 };
+use panel::PanelRoot;
 use tool_window::ToolRoot;
 
 /// A panel's size and margin limits, and its default size (logical px).
@@ -63,8 +63,14 @@ pub struct Limits {
 
 /// Phone to just past tablet portrait (768), so a web page gets its narrow or
 /// tablet layout.
-const SIDE_LIMITS: Limits =
-    Limits { width: (400., 800.), default_width: 400., height: None, default_height: 240., margin_x: 32., margin_y: 200. };
+const SIDE_LIMITS: Limits = Limits {
+    width: (400., 800.),
+    default_width: 400.,
+    height: None,
+    default_height: 240.,
+    margin_x: 32.,
+    margin_y: 200.,
+};
 
 /// A bar over the app, not a second window.
 const CENTER_LIMITS: Limits = Limits {
@@ -76,7 +82,19 @@ const CENTER_LIMITS: Limits = Limits {
     margin_y: 16.,
 };
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize, schemars::JsonSchema)]
+#[derive(
+    Clone,
+    Copy,
+    Debug,
+    PartialEq,
+    Eq,
+    PartialOrd,
+    Ord,
+    Hash,
+    serde::Serialize,
+    serde::Deserialize,
+    schemars::JsonSchema,
+)]
 #[serde(rename_all = "lowercase")]
 pub enum Place {
     Left,
@@ -138,7 +156,11 @@ impl Place {
         matches!(self, Place::Left | Place::Right)
     }
     pub fn limits(self) -> Limits {
-        if self.is_side() { SIDE_LIMITS } else { CENTER_LIMITS }
+        if self.is_side() {
+            SIDE_LIMITS
+        } else {
+            CENTER_LIMITS
+        }
     }
     /// Tried in order when settings name no hotkey: vim's h, j, k, l for
     /// left, down, up, right, then fallbacks.
@@ -153,7 +175,9 @@ impl Place {
 }
 
 /// How a tool shows.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize, schemars::JsonSchema)]
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize, schemars::JsonSchema,
+)]
 #[serde(rename_all = "lowercase")]
 pub enum WindowType {
     /// In its place's panel, with the other `popup` tools there.
@@ -338,15 +362,33 @@ impl Panel {
             Place::Left | Place::Right => {
                 let w = px(self.width).min(aw - mx);
                 let h = (ah - 2 * my).max(px(200.));
-                let left = if self.place == Place::Left { a.left + mx } else { a.right - mx - w };
-                win::Rect { left, top: a.top + my, right: left + w, bottom: a.top + my + h }
+                let left = if self.place == Place::Left {
+                    a.left + mx
+                } else {
+                    a.right - mx - w
+                };
+                win::Rect {
+                    left,
+                    top: a.top + my,
+                    right: left + w,
+                    bottom: a.top + my + h,
+                }
             }
             Place::Top | Place::Bottom => {
                 let w = px(self.width).min(aw);
                 let h = px(self.height).min(ah - my);
-                let top = if self.place == Place::Top { a.top + my } else { a.bottom - my - h };
+                let top = if self.place == Place::Top {
+                    a.top + my
+                } else {
+                    a.bottom - my - h
+                };
                 let left = a.left + (aw - w) / 2;
-                win::Rect { left, top, right: left + w, bottom: top + h }
+                win::Rect {
+                    left,
+                    top,
+                    right: left + w,
+                    bottom: top + h,
+                }
             }
         }
     }
@@ -354,7 +396,11 @@ impl Panel {
     /// Touching the screen edge it sits on, so it only needs a border on the
     /// sides facing the desktop.
     pub fn flush(&self) -> bool {
-        if self.place.is_side() { self.margin_x == 0. && self.margin_y == 0. } else { self.margin_y == 0. }
+        if self.place.is_side() {
+            self.margin_x == 0. && self.margin_y == 0.
+        } else {
+            self.margin_y == 0.
+        }
     }
 
     fn snapshot(&self) -> Value {
@@ -453,7 +499,10 @@ pub type Shared = Rc<RefCell<SolState>>;
 pub const RESTART_ARG: &str = "--restarted";
 
 pub fn data_dir() -> PathBuf {
-    std::env::var_os("APPDATA").map(PathBuf::from).unwrap_or_else(|| PathBuf::from(".")).join("sol")
+    std::env::var_os("APPDATA")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("."))
+        .join("sol")
 }
 
 pub fn settings_path() -> PathBuf {
@@ -462,7 +511,11 @@ pub fn settings_path() -> PathBuf {
 
 impl SolState {
     /// The tools in the order given, with the settings and the last state applied.
-    pub fn new(tools: &[Tool], saved: &StateFile, windows: BTreeMap<String, WindowState>) -> Shared {
+    pub fn new(
+        tools: &[Tool],
+        saved: &StateFile,
+        windows: BTreeMap<String, WindowState>,
+    ) -> Shared {
         let mut state = Self {
             tools: tools.iter().map(ToolInfo::built_in).collect(),
             panels: Place::ALL.map(Panel::new),
@@ -476,21 +529,32 @@ impl SolState {
             command_signal: Arc::default(),
         };
         state.load_settings();
-        let schemas: Vec<(&str, &Value)> =
-            tools.iter().filter_map(|t| Some((t.entry.id, &t.settings.as_ref()?.schema))).collect();
+        let schemas: Vec<(&str, &Value)> = tools
+            .iter()
+            .filter_map(|t| Some((t.entry.id, &t.settings.as_ref()?.schema)))
+            .collect();
         if let Err(error) = SettingsFile::write_schema(&data_dir(), &schemas) {
             state.log(format!("settings schema not written: {error}"));
         }
         for tool in tools {
             if let Some(settings) = &tool.settings {
-                (settings.load)(state.own_settings.get(tool.entry.id).unwrap_or(&serde_json::Map::new()));
+                (settings.load)(
+                    state
+                        .own_settings
+                        .get(tool.entry.id)
+                        .unwrap_or(&serde_json::Map::new()),
+                );
             }
         }
         for tool in &mut state.tools {
             tool.pinned = state.windows.get(&tool.id).is_some_and(|w| w.pinned);
         }
         for panel in &mut state.panels {
-            if let Some(active) = saved.panels.get(&panel.place).and_then(|p| p.active.clone()) {
+            if let Some(active) = saved
+                .panels
+                .get(&panel.place)
+                .and_then(|p| p.active.clone())
+            {
                 panel.active = active;
             }
         }
@@ -511,18 +575,26 @@ impl SolState {
             let v = saved.panels.get(panel.place);
             panel.enabled = v.enabled;
             panel.set_margins(v.margin_x, v.margin_y);
-            panel.set_size(v.width.unwrap_or(panel.width), v.height.unwrap_or(panel.height));
+            panel.set_size(
+                v.width.unwrap_or(panel.width),
+                v.height.unwrap_or(panel.height),
+            );
             panel.hotkey_setting = v.hotkey.clone();
         }
         self.hide_from_capture = saved.hide_from_capture;
         for p in &mut self.tools {
             let own = saved.tools.get(&p.id).cloned().unwrap_or_default();
-            let place = own.place.or(saved.tool_places.get(&p.id).copied()).or(saved.plugin_places.get(&p.id).copied());
+            let place = own
+                .place
+                .or(saved.tool_places.get(&p.id).copied())
+                .or(saved.plugin_places.get(&p.id).copied());
             if let Some(place) = place {
                 p.place = place;
             }
-            let enabled =
-                own.enabled.or(saved.tools_enabled.get(&p.id).copied()).or(saved.plugins_enabled.get(&p.id).copied());
+            let enabled = own
+                .enabled
+                .or(saved.tools_enabled.get(&p.id).copied())
+                .or(saved.plugins_enabled.get(&p.id).copied());
             if let Some(on) = enabled {
                 p.enabled = on;
             }
@@ -613,11 +685,14 @@ impl SolState {
 
     /// The enabled and loaded `popup` tools in a place's panel, in list order.
     pub fn usable(&self, place: Place) -> impl Iterator<Item = &ToolInfo> {
-        self.tools.iter().filter(move |p| p.window_type == WindowType::Popup && p.place == place && p.enabled && p.loaded)
+        self.tools.iter().filter(move |p| {
+            p.window_type == WindowType::Popup && p.place == place && p.enabled && p.loaded
+        })
     }
 
     pub fn active_takes_focus(&self, place: Place) -> bool {
-        self.tool(&self.panel(place).active).is_some_and(|p| p.takes_focus)
+        self.tool(&self.panel(place).active)
+            .is_some_and(|p| p.takes_focus)
     }
 
     /// What the control pipe replies with.
@@ -689,7 +764,11 @@ enum MainWindow {
 
 fn main_window_options(cx: &App) -> WindowOptions {
     WindowOptions {
-        window_bounds: Some(WindowBounds::Windowed(Bounds::centered(None, size(px(1200.), px(800.)), cx))),
+        window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
+            None,
+            size(px(1200.), px(800.)),
+            cx,
+        ))),
         // The system title bar is hidden on Windows and macOS; `MainView` draws
         // its own (drag strip + caption buttons).
         titlebar: Some(TitlebarOptions {
@@ -724,12 +803,7 @@ fn panel_options(cx: &App) -> WindowOptions {
 /// `normal` tools' hidden windows, then loads the enabled tools, registers the
 /// hotkeys, serves the control pipe and starts the loops. `startup_command`
 /// is a `sol://` URL Sol was launched with.
-pub fn start(
-    state: Shared,
-    mut tools: Vec<Tool>,
-    startup_command: Option<String>,
-    cx: &mut App,
-) {
+pub fn start(state: Shared, mut tools: Vec<Tool>, startup_command: Option<String>, cx: &mut App) {
     for tool in &mut tools {
         if let Some(start) = tool.start.take() {
             start(cx);
@@ -741,9 +815,17 @@ pub fn start(
     let tools = Rc::new(tools);
     let opening_main = open_main_window(&state, &tools, cx);
     let opening_panels = Place::ALL.map(|place| open_panel(&state, place, cx));
-    let normal: Vec<String> =
-        state.borrow().tools.iter().filter(|t| t.window_type == WindowType::Normal).map(|t| t.id.clone()).collect();
-    let opening_tools: Vec<_> = normal.into_iter().map(|id| open_tool_window(&state, id, cx)).collect();
+    let normal: Vec<String> = state
+        .borrow()
+        .tools
+        .iter()
+        .filter(|t| t.window_type == WindowType::Normal)
+        .map(|t| t.id.clone())
+        .collect();
+    let opening_tools: Vec<_> = normal
+        .into_iter()
+        .map(|id| open_tool_window(&state, id, cx))
+        .collect();
 
     cx.spawn(async move |cx| {
         let main = opening_main.await;
@@ -751,12 +833,24 @@ pub fn start(
         for opening in opening_panels {
             panels.push(opening.await);
         }
-        let panels: [PanelHost; 4] = panels.try_into().unwrap_or_else(|_| unreachable!("one panel per place"));
+        let panels: [PanelHost; 4] = panels
+            .try_into()
+            .unwrap_or_else(|_| unreachable!("one panel per place"));
         let mut tool_windows = Vec::new();
         for opening in opening_tools {
             tool_windows.extend(opening.await);
         }
-        cx.update(|cx| finish_start(state, tools, main, panels, tool_windows, startup_command, cx));
+        cx.update(|cx| {
+            finish_start(
+                state,
+                tools,
+                main,
+                panels,
+                tool_windows,
+                startup_command,
+                cx,
+            )
+        });
     })
     .detach();
 }
@@ -767,30 +861,41 @@ fn open_tool_window(state: &Shared, id: String, cx: &mut App) -> Task<Option<Too
     let (title, bounds, display_id) = {
         let s = state.borrow();
         let tool = s.tool(&id).expect("a tool's window");
-        let (bounds, display_id) = tool_window::placement(s.windows.get(&id), s.panel(tool.place), cx);
+        let (bounds, display_id) =
+            tool_window::placement(s.windows.get(&id), s.panel(tool.place), cx);
         (tool.name.clone(), bounds, display_id)
     };
     let root = cx.new(|cx| ToolRoot::new(state.clone(), id.clone(), title.clone().into(), cx));
     let view = root.clone();
     let (closing_state, closing_id) = (state.clone(), id.clone());
-    let opening = cx.open_window(tool_window::options(&title, bounds, display_id), move |window, cx| {
-        window.on_window_should_close(cx, move |_, _| {
-            closing_state.borrow_mut().push(Command::HideTool(closing_id.clone()));
-            false
-        });
-        view
-    });
+    let opening = cx.open_window(
+        tool_window::options(&title, bounds, display_id),
+        move |window, cx| {
+            window.on_window_should_close(cx, move |_, _| {
+                closing_state
+                    .borrow_mut()
+                    .push(Command::HideTool(closing_id.clone()));
+                false
+            });
+            view
+        },
+    );
     let state = state.clone();
     cx.spawn(async move |cx| {
         let window: AnyWindowHandle = match opening.await {
             Ok(window) => window.into(),
             Err(error) => {
-                state.borrow_mut().log(format!("{id} window not opened: {error:#}"));
+                state
+                    .borrow_mut()
+                    .log(format!("{id} window not opened: {error:#}"));
                 return None;
             }
         };
         cx.update(|cx| {
-            let hwnd = window.update(cx, |_, window, _| native::native_handle(window)).ok().flatten();
+            let hwnd = window
+                .update(cx, |_, window, _| native::native_handle(window))
+                .ok()
+                .flatten();
             let mut s = state.borrow_mut();
             if let Some(hwnd) = hwnd
                 && s.hide_from_capture
@@ -806,7 +911,13 @@ fn open_tool_window(state: &Shared, id: String, cx: &mut App) -> Task<Option<Too
                     win::set_topmost(hwnd, true);
                 }
             }
-            Some(ToolWindow { id, window, root, hwnd, shown_once: Cell::new(false) })
+            Some(ToolWindow {
+                id,
+                window,
+                root,
+                hwnd,
+                shown_once: Cell::new(false),
+            })
         })
     })
 }
@@ -816,14 +927,20 @@ fn open_panel(state: &Shared, place: Place, cx: &mut App) -> Task<PanelHost> {
     let root = cx.new(|cx| PanelRoot::new(state.clone(), place, cx));
     let view = root.clone();
     let opening = cx.open_window(panel_options(cx), move |window, cx| {
-        view.update(cx, |_, cx| cx.observe_window_activation(window, PanelRoot::activation_changed).detach());
+        view.update(cx, |_, cx| {
+            cx.observe_window_activation(window, PanelRoot::activation_changed)
+                .detach()
+        });
         view
     });
     let state = state.clone();
     cx.spawn(async move |cx| {
         let window: AnyWindowHandle = opening.await.expect("open Sol panel window").into();
         cx.update(|cx| {
-            let hwnd = window.update(cx, |_, window, _| native::native_handle(window)).ok().flatten();
+            let hwnd = window
+                .update(cx, |_, window, _| native::native_handle(window))
+                .ok()
+                .flatten();
             let mut s = state.borrow_mut();
             if let Some(hwnd) = hwnd {
                 native::make_borderless(hwnd);
@@ -834,7 +951,11 @@ fn open_panel(state: &Shared, place: Place, cx: &mut App) -> Task<PanelHost> {
             let panel = s.panel_mut(place);
             panel.hwnd = hwnd;
             panel.apply_dock();
-            PanelHost { window, root, hotkey: Arc::new(Hotkey::default()) }
+            PanelHost {
+                window,
+                root,
+                hotkey: Arc::new(Hotkey::default()),
+            }
         })
     })
 }
@@ -852,8 +973,12 @@ fn finish_start(
 ) {
     let tray = Arc::new(Tray::default());
     // A slot for every tool, so one can be given a chord while Sol runs.
-    let tool_hotkeys: Vec<(String, Arc<Hotkey>)> =
-        state.borrow().tools.iter().map(|t| (t.id.clone(), Arc::new(Hotkey::default()))).collect();
+    let tool_hotkeys: Vec<(String, Arc<Hotkey>)> = state
+        .borrow()
+        .tools
+        .iter()
+        .map(|t| (t.id.clone(), Arc::new(Hotkey::default())))
+        .collect();
     register_hotkeys(&state, &panels, &tool_hotkeys, tray.clone());
 
     let host = Rc::new(Host {
@@ -863,15 +988,27 @@ fn finish_start(
         panels,
         tool_windows,
         tool_hotkeys,
-        main: Rc::new(RefCell::new(main.map_or(MainWindow::Closed, MainWindow::Open))),
+        main: Rc::new(RefCell::new(
+            main.map_or(MainWindow::Closed, MainWindow::Open),
+        )),
     });
     host.load_enabled(cx);
 
     for place in Place::ALL {
-        spawn_hotkey_loop(host.clone(), host.panel(place).hotkey.clone(), Command::Toggle(place), cx);
+        spawn_hotkey_loop(
+            host.clone(),
+            host.panel(place).hotkey.clone(),
+            Command::Toggle(place),
+            cx,
+        );
     }
     for (id, hotkey) in &host.tool_hotkeys {
-        spawn_hotkey_loop(host.clone(), hotkey.clone(), Command::ToggleTool(id.clone()), cx);
+        spawn_hotkey_loop(
+            host.clone(),
+            hotkey.clone(),
+            Command::ToggleTool(id.clone()),
+            cx,
+        );
     }
     spawn_command_loop(host.clone(), cx);
     spawn_settings_loops(host.clone(), cx);
@@ -885,21 +1022,34 @@ fn finish_start(
             let mut s = state.borrow_mut();
             match registered {
                 Ok(what) => s.log(what),
-                Err(error) => s.log(format!("{}:// not registered: {error}", control_client::SCHEME)),
+                Err(error) => s.log(format!(
+                    "{}:// not registered: {error}",
+                    control_client::SCHEME
+                )),
             }
         }
-        Err(error) => state.borrow_mut().log(format!("control pipe not served: {error}")),
+        Err(error) => state
+            .borrow_mut()
+            .log(format!("control pipe not served: {error}")),
     }
     if let Some(command) = startup_command {
         let reply = control::execute(&host, &command, cx);
-        state.borrow_mut().log(format!("startup command `{}`: ok={}", reply["command"], reply["ok"]));
+        state.borrow_mut().log(format!(
+            "startup command `{}`: ok={}",
+            reply["command"], reply["ok"]
+        ));
     }
 }
 
 /// Registers each place's chord (the one from settings, else the defaults in
 /// order), then each tool's chord from settings. (On the win thread, which
 /// also starts the tray icon.)
-fn register_hotkeys(state: &Shared, panels: &[PanelHost; 4], tools: &[(String, Arc<Hotkey>)], tray: Arc<Tray>) {
+fn register_hotkeys(
+    state: &Shared,
+    panels: &[PanelHost; 4],
+    tools: &[(String, Arc<Hotkey>)],
+    tray: Arc<Tray>,
+) {
     let parse = |setting: &str| match Chord::parse(setting) {
         Ok(chord) => (vec![chord], None),
         Err(error) => (vec![], Some(error)),
@@ -911,13 +1061,24 @@ fn register_hotkeys(state: &Shared, panels: &[PanelHost; 4], tools: &[(String, A
         for place in Place::ALL {
             let (candidates, error) = match &s.panel(place).hotkey_setting {
                 Some(setting) => parse(setting),
-                None => (place.default_hotkeys().iter().filter_map(|c| Chord::parse(c).ok()).collect(), None),
+                None => (
+                    place
+                        .default_hotkeys()
+                        .iter()
+                        .filter_map(|c| Chord::parse(c).ok())
+                        .collect(),
+                    None,
+                ),
             };
             slots.push((candidates, panels[place.index()].hotkey.clone()));
             parse_errors.push(error);
         }
         for (id, hotkey) in tools {
-            let (candidates, error) = parse(s.tool(id).and_then(|t| t.hotkey_setting.as_deref()).unwrap_or_default());
+            let (candidates, error) = parse(
+                s.tool(id)
+                    .and_then(|t| t.hotkey_setting.as_deref())
+                    .unwrap_or_default(),
+            );
             slots.push((candidates, hotkey.clone()));
             parse_errors.push(error);
         }
@@ -925,7 +1086,10 @@ fn register_hotkeys(state: &Shared, panels: &[PanelHost; 4], tools: &[(String, A
     let results = win::spawn_win_thread(slots, tray);
     let mut result = |slot: usize| match parse_errors[slot].take() {
         Some(error) => Err(error),
-        None => results.get(slot).cloned().unwrap_or_else(|| Err("not registered".into())),
+        None => results
+            .get(slot)
+            .cloned()
+            .unwrap_or_else(|| Err("not registered".into())),
     };
     let mut s = state.borrow_mut();
     for (n, (id, _)) in tools.iter().enumerate() {
@@ -963,7 +1127,11 @@ fn register_hotkeys(state: &Shared, panels: &[PanelHost; 4], tools: &[(String, A
 }
 
 /// Opens the main window and brings it to the front. The task ends once it is open.
-fn open_main_window(state: &Shared, tools: &Rc<Vec<Tool>>, cx: &mut App) -> Task<Option<AnyWindowHandle>> {
+fn open_main_window(
+    state: &Shared,
+    tools: &Rc<Vec<Tool>>,
+    cx: &mut App,
+) -> Task<Option<AnyWindowHandle>> {
     let state = state.clone();
     let tools = tools.clone();
     let opening = cx.open_window(main_window_options(cx), move |window, cx| {
@@ -1008,7 +1176,9 @@ impl Host {
             if let Some(save) = &tool.save
                 && let Err(error) = save()
             {
-                self.state.borrow_mut().log(format!("{} not saved: {error:#}", tool.entry.id));
+                self.state
+                    .borrow_mut()
+                    .log(format!("{} not saved: {error:#}", tool.entry.id));
             }
         }
         self.save_state(cx);
@@ -1020,12 +1190,16 @@ impl Host {
             if tw.shown_once.get()
                 && let Ok(bounds) = tw.window.update(cx, |_, window, _| window.window_bounds())
             {
-                self.state.borrow_mut().windows.insert(tw.id.clone(), tool_window::window_state(bounds));
+                self.state
+                    .borrow_mut()
+                    .windows
+                    .insert(tw.id.clone(), tool_window::window_state(bounds));
             }
         }
         {
             let mut s = self.state.borrow_mut();
-            let pins: Vec<(String, bool)> = s.tools.iter().map(|t| (t.id.clone(), t.pinned)).collect();
+            let pins: Vec<(String, bool)> =
+                s.tools.iter().map(|t| (t.id.clone(), t.pinned)).collect();
             for (id, pinned) in pins {
                 if let Some(window) = s.windows.get_mut(&id) {
                     window.pinned = pinned;
@@ -1036,12 +1210,21 @@ impl Host {
         let s = self.state.borrow();
         for p in &s.panels {
             if !p.active.is_empty() {
-                file.panels.insert(p.place, PanelState { active: Some(p.active.clone()) });
+                file.panels.insert(
+                    p.place,
+                    PanelState {
+                        active: Some(p.active.clone()),
+                    },
+                );
             }
         }
         for tool in self.tools.iter() {
             let id = tool.entry.id;
-            file.insert_tool(id, tool.state.as_ref().map(|state| state()), s.windows.get(id));
+            file.insert_tool(
+                id,
+                tool.state.as_ref().map(|state| state()),
+                s.windows.get(id),
+            );
         }
         drop(s);
         let text = file.to_text();
@@ -1050,7 +1233,10 @@ impl Host {
         }
         match StateFile::write_text(&text) {
             Ok(()) => *self.saved_state.borrow_mut() = text,
-            Err(error) => self.state.borrow_mut().log(format!("state not saved: {error}")),
+            Err(error) => self
+                .state
+                .borrow_mut()
+                .log(format!("state not saved: {error}")),
         }
     }
 
@@ -1062,7 +1248,10 @@ impl Host {
             MainWindow::Opening => return,
             MainWindow::Closed => None,
         };
-        let hwnd = existing.and_then(|w| w.update(cx, |_, window, _| native::native_handle(window)).ok());
+        let hwnd = existing.and_then(|w| {
+            w.update(cx, |_, window, _| native::native_handle(window))
+                .ok()
+        });
         match hwnd {
             Some(hwnd) => {
                 if let Some(hwnd) = hwnd {
@@ -1093,8 +1282,14 @@ impl Host {
     }
 
     fn load_enabled(&self, cx: &mut App) {
-        let enabled: Vec<String> =
-            self.state.borrow().tools.iter().filter(|p| p.enabled).map(|p| p.id.clone()).collect();
+        let enabled: Vec<String> = self
+            .state
+            .borrow()
+            .tools
+            .iter()
+            .filter(|p| p.enabled)
+            .map(|p| p.id.clone())
+            .collect();
         for id in enabled {
             self.load(&id, cx);
         }
@@ -1185,7 +1380,11 @@ impl Host {
             for place in Place::ALL {
                 let active_ok = s.usable(place).any(|p| p.id == s.panel(place).active);
                 if !active_ok {
-                    let first = s.usable(place).next().map(|p| p.id.clone()).unwrap_or_default();
+                    let first = s
+                        .usable(place)
+                        .next()
+                        .map(|p| p.id.clone())
+                        .unwrap_or_default();
                     s.panel_mut(place).active = first;
                 }
             }
@@ -1193,7 +1392,13 @@ impl Host {
         }
         for (place, panel) in Place::ALL.into_iter().zip(&self.panels) {
             let active = self.state.borrow().panel(place).active.clone();
-            let views: Vec<_> = panel.root.read(cx).views.iter().map(|(id, v)| (*id == active, v.clone())).collect();
+            let views: Vec<_> = panel
+                .root
+                .read(cx)
+                .views
+                .iter()
+                .map(|(id, v)| (*id == active, v.clone()))
+                .collect();
             for (shown, view) in views {
                 view.set_shown(shown, cx);
             }
@@ -1258,7 +1463,10 @@ impl Host {
                 let next = {
                     let s = self.state.borrow();
                     let ids: Vec<&String> = s.usable(place).map(|p| &p.id).collect();
-                    let at = ids.iter().position(|id| **id == s.panel(place).active).unwrap_or(0) as isize;
+                    let at = ids
+                        .iter()
+                        .position(|id| **id == s.panel(place).active)
+                        .unwrap_or(0) as isize;
                     let n = ids.len() as isize;
                     (n > 0).then(|| ids[(at + step).rem_euclid(n) as usize].clone())
                 };
@@ -1273,9 +1481,17 @@ impl Host {
                 let mut s = self.state.borrow_mut();
                 s.panel_mut(place).enabled = on;
                 s.save_settings();
-                s.log(format!("{} {}", place.label(), if on { "on" } else { "off" }));
+                s.log(format!(
+                    "{} {}",
+                    place.label(),
+                    if on { "on" } else { "off" }
+                ));
             }
-            Command::SetSize { place, width, height } => {
+            Command::SetSize {
+                place,
+                width,
+                height,
+            } => {
                 let mut s = self.state.borrow_mut();
                 let panel = s.panel_mut(place);
                 panel.set_size(width, height);
@@ -1283,7 +1499,11 @@ impl Host {
                 s.revision.bump();
                 s.save_settings();
             }
-            Command::SetMargins { place, margin_x, margin_y } => {
+            Command::SetMargins {
+                place,
+                margin_x,
+                margin_y,
+            } => {
                 let mut s = self.state.borrow_mut();
                 let panel = s.panel_mut(place);
                 panel.set_margins(margin_x, margin_y);
@@ -1321,15 +1541,24 @@ impl Host {
             Command::SetHideFromCapture(on) => {
                 let mut s = self.state.borrow_mut();
                 s.hide_from_capture = on;
-                let windows = s.panels.iter().filter_map(|p| Some((p.place.label().to_string(), p.hwnd?)));
-                let tool_windows = s.tools.iter().filter_map(|t| Some((format!("{} window", t.id), t.hwnd?)));
+                let windows = s
+                    .panels
+                    .iter()
+                    .filter_map(|p| Some((p.place.label().to_string(), p.hwnd?)));
+                let tool_windows = s
+                    .tools
+                    .iter()
+                    .filter_map(|t| Some((format!("{} window", t.id), t.hwnd?)));
                 let failed: Vec<String> = windows
                     .chain(tool_windows)
                     .filter(|&(_, hwnd)| !native::set_hidden_from_capture(hwnd, on))
                     .map(|(name, _)| name)
                     .collect();
                 let line = if failed.is_empty() {
-                    format!("Sol's windows {} screen capture", if on { "hidden from" } else { "shown in" })
+                    format!(
+                        "Sol's windows {} screen capture",
+                        if on { "hidden from" } else { "shown in" }
+                    )
                 } else {
                     format!("capture setting not applied to: {}", failed.join(", "))
                 };
@@ -1350,9 +1579,14 @@ impl Host {
             Command::SetPanelHotkey(place, setting) => {
                 let candidates = match &setting {
                     Some(chord) => Chord::parse(chord).map(|c| vec![c]),
-                    None => Ok(place.default_hotkeys().iter().filter_map(|c| Chord::parse(c).ok()).collect()),
+                    None => Ok(place
+                        .default_hotkeys()
+                        .iter()
+                        .filter_map(|c| Chord::parse(c).ok())
+                        .collect()),
                 };
-                let result = candidates.and_then(|candidates| win::rebind(place.index(), candidates));
+                let result =
+                    candidates.and_then(|candidates| win::rebind(place.index(), candidates));
                 let mut s = self.state.borrow_mut();
                 let panel = s.panel_mut(place);
                 match result {
@@ -1368,12 +1602,15 @@ impl Host {
                 s.revision.bump();
             }
             Command::SetToolHotkey(id, setting) => {
-                let Some(slot) = self.tool_hotkeys.iter().position(|(tool, _)| *tool == id) else { return };
+                let Some(slot) = self.tool_hotkeys.iter().position(|(tool, _)| *tool == id) else {
+                    return;
+                };
                 let candidates = match &setting {
                     Some(chord) => Chord::parse(chord).map(|c| vec![c]),
                     None => Ok(Vec::new()),
                 };
-                let result = candidates.and_then(|candidates| win::rebind(Place::ALL.len() + slot, candidates));
+                let result = candidates
+                    .and_then(|candidates| win::rebind(Place::ALL.len() + slot, candidates));
                 let mut s = self.state.borrow_mut();
                 let Some(tool) = s.tool_mut(&id) else { return };
                 match result {
@@ -1398,13 +1635,18 @@ impl Host {
             }
             Command::OpenDataFolder => {
                 if let Err(error) = win::open_folder(&data_dir()) {
-                    self.state.borrow_mut().log(format!("{} not opened: {error}", data_dir().display()));
+                    self.state
+                        .borrow_mut()
+                        .log(format!("{} not opened: {error}", data_dir().display()));
                 }
             }
             Command::Restart => {
-                let exe = std::env::current_exe().and_then(|exe| std::process::Command::new(exe).arg(RESTART_ARG).spawn());
+                let exe = std::env::current_exe()
+                    .and_then(|exe| std::process::Command::new(exe).arg(RESTART_ARG).spawn());
                 if let Err(error) = exe {
-                    self.state.borrow_mut().log(format!("not restarted: {error}"));
+                    self.state
+                        .borrow_mut()
+                        .log(format!("not restarted: {error}"));
                     return;
                 }
                 self.handle(Command::Quit, cx);
@@ -1427,7 +1669,9 @@ impl Host {
             return;
         }
         if !info.places.contains(&place) {
-            self.state.borrow_mut().log(format!("{id} can't be placed in the {}", place.label()));
+            self.state
+                .borrow_mut()
+                .log(format!("{id} can't be placed in the {}", place.label()));
             return;
         }
         if info.window_type == WindowType::Normal {
@@ -1459,7 +1703,9 @@ impl Host {
     }
 
     fn show_tool(&self, id: &str, cx: &mut App) {
-        let Some(info) = self.state.borrow().tool(id).cloned() else { return };
+        let Some(info) = self.state.borrow().tool(id).cloned() else {
+            return;
+        };
         if !(info.enabled && info.loaded) {
             self.state.borrow_mut().log(format!("{id} is off"));
             return;
@@ -1474,7 +1720,9 @@ impl Host {
     }
 
     fn hide_tool(&self, id: &str, cx: &mut App) {
-        let Some(info) = self.state.borrow().tool(id).cloned() else { return };
+        let Some(info) = self.state.borrow().tool(id).cloned() else {
+            return;
+        };
         match info.window_type {
             WindowType::Popup => {
                 let showing = {
@@ -1497,7 +1745,9 @@ impl Host {
     }
 
     fn toggle_tool(&self, id: &str, cx: &mut App) {
-        let Some(info) = self.state.borrow().tool(id).cloned() else { return };
+        let Some(info) = self.state.borrow().tool(id).cloned() else {
+            return;
+        };
         let showing = match info.window_type {
             WindowType::Popup => {
                 let s = self.state.borrow();
@@ -1521,10 +1771,16 @@ impl Host {
     /// Shows a `normal` tool's window, the first time as it was when Sol last
     /// saved it (maximized, fullscreen).
     fn show_tool_window(&self, id: &str, activate: bool, cx: &mut App) {
-        let Some(tw) = self.tool_window(id) else { return };
+        let Some(tw) = self.tool_window(id) else {
+            return;
+        };
         let Some(hwnd) = tw.hwnd else { return };
         let first = !tw.shown_once.replace(true);
-        let mode = if first { self.state.borrow().windows.get(id).map(|w| w.mode) } else { None };
+        let mode = if first {
+            self.state.borrow().windows.get(id).map(|w| w.mode)
+        } else {
+            None
+        };
         win::show_window(hwnd, activate, mode == Some(WindowMode::Maximized));
         let root = tw.root.clone();
         let _ = tw.window.update(cx, |_, window, cx| {
@@ -1550,16 +1806,25 @@ impl Host {
             }
             if !p.enabled {
                 drop(s);
-                self.state.borrow_mut().log(format!("{} is off", place.label()));
+                self.state
+                    .borrow_mut()
+                    .log(format!("{} is off", place.label()));
                 return;
             }
             let Some(hwnd) = p.hwnd else { return };
             if s.usable(place).next().is_none() {
                 drop(s);
-                self.state.borrow_mut().log(format!("no tool in the {}", place.label()));
+                self.state
+                    .borrow_mut()
+                    .log(format!("no tool in the {}", place.label()));
                 return;
             }
-            let others: Vec<Panel> = s.panels.iter().filter(|o| o.place != place && o.shown).cloned().collect();
+            let others: Vec<Panel> = s
+                .panels
+                .iter()
+                .filter(|o| o.place != place && o.shown)
+                .cloned()
+                .collect();
             (hwnd, others, s.active_takes_focus(place))
         };
         self.sync_tools(cx);
@@ -1568,7 +1833,11 @@ impl Host {
             Some(fg) => {
                 // Summoned over another panel: remember what *it* was summoned
                 // over, in case it is gone when this one is dismissed.
-                let fallback = others.into_iter().find(|o| o.hwnd == Some(fg)).and_then(|o| o.previous).map(Box::new);
+                let fallback = others
+                    .into_iter()
+                    .find(|o| o.hwnd == Some(fg))
+                    .and_then(|o| o.previous)
+                    .map(Box::new);
                 Some(Previous { hwnd: fg, fallback })
             }
             None => None,
@@ -1627,7 +1896,9 @@ impl Host {
             }
             target
         };
-        let can_take = |p: &Previous| win::is_window(p.hwnd) && win::is_visible(p.hwnd) && !win::is_minimized(p.hwnd);
+        let can_take = |p: &Previous| {
+            win::is_window(p.hwnd) && win::is_visible(p.hwnd) && !win::is_minimized(p.hwnd)
+        };
         if let Some(p) = target.filter(|p| had_focus && can_take(p)) {
             win::bring_to_front(p.hwnd);
         }
@@ -1660,7 +1931,9 @@ fn spawn_hotkey_loop(host: Rc<Host>, hotkey: Arc<Hotkey>, command: Command, cx: 
 /// Writes `settings.json` when a tool's own settings change.
 fn spawn_settings_loops(host: Rc<Host>, cx: &mut App) {
     for (index, tool) in host.tools.iter().enumerate() {
-        let Some(settings) = &tool.settings else { continue };
+        let Some(settings) = &tool.settings else {
+            continue;
+        };
         let changed = settings.changed.clone();
         let host = host.clone();
         cx.spawn(async move |_| {
@@ -1668,9 +1941,12 @@ fn spawn_settings_loops(host: Rc<Host>, cx: &mut App) {
             loop {
                 seen = changed.changed(seen).await;
                 let tool = &host.tools[index];
-                let Some(settings) = &tool.settings else { break };
+                let Some(settings) = &tool.settings else {
+                    break;
+                };
                 let mut s = host.state.borrow_mut();
-                s.own_settings.insert(tool.entry.id.to_string(), (settings.values)());
+                s.own_settings
+                    .insert(tool.entry.id.to_string(), (settings.values)());
                 s.save_settings();
             }
         })
@@ -1720,7 +1996,9 @@ fn spawn_command_loop(host: Rc<Host>, cx: &mut App) {
 fn spawn_sync(host: Rc<Host>, cx: &mut App) {
     cx.spawn(async move |cx: &mut AsyncApp| {
         loop {
-            cx.background_executor().timer(Duration::from_millis(400)).await;
+            cx.background_executor()
+                .timer(Duration::from_millis(400))
+                .await;
             cx.update(|cx| host.sync_tools(cx));
         }
     })

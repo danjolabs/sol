@@ -7,7 +7,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
-use crate::host::{WindowType, Place};
+use crate::host::{Place, WindowType};
 
 const SCHEMA_FILE: &str = "settings.schema.json";
 
@@ -133,7 +133,14 @@ pub struct PanelSettings {
 
 impl Default for PanelSettings {
     fn default() -> Self {
-        Self { enabled: true, width: None, height: None, margin_x: 0., margin_y: 0., hotkey: None }
+        Self {
+            enabled: true,
+            width: None,
+            height: None,
+            margin_x: 0.,
+            margin_y: 0.,
+            hotkey: None,
+        }
     }
 }
 
@@ -147,7 +154,11 @@ impl SettingsFile {
         serde_json::from_str(&text).map(Some).map_err(|error| {
             let aside = path.with_file_name("settings.invalid.json");
             let _ = std::fs::write(&aside, &text);
-            format!("{} is invalid ({error}); copied to {}, starting from the defaults", path.display(), aside.display())
+            format!(
+                "{} is invalid ({error}); copied to {}, starting from the defaults",
+                path.display(),
+                aside.display()
+            )
         })
     }
 
@@ -164,13 +175,22 @@ impl SettingsFile {
     /// (`tools`: tool id and the schema of each key) under its id.
     pub fn write_schema(dir: &Path, tools: &[(&str, &Value)]) -> std::io::Result<()> {
         std::fs::create_dir_all(dir)?;
-        std::fs::write(dir.join(SCHEMA_FILE), serde_json::to_string_pretty(&Self::schema(tools))?)
+        std::fs::write(
+            dir.join(SCHEMA_FILE),
+            serde_json::to_string_pretty(&Self::schema(tools))?,
+        )
     }
 
     fn schema(tools: &[(&str, &Value)]) -> Value {
-        let mut schema = serde_json::to_value(schemars::schema_for!(SettingsFile)).expect("a schema is JSON");
-        if let Some(by_id) = schema.pointer_mut("/properties/tools").and_then(Value::as_object_mut) {
-            let properties = by_id.entry("properties").or_insert_with(|| Value::Object(Map::new()));
+        let mut schema =
+            serde_json::to_value(schemars::schema_for!(SettingsFile)).expect("a schema is JSON");
+        if let Some(by_id) = schema
+            .pointer_mut("/properties/tools")
+            .and_then(Value::as_object_mut)
+        {
+            let properties = by_id
+                .entry("properties")
+                .or_insert_with(|| Value::Object(Map::new()));
             for (id, keys) in tools {
                 properties[*id] = serde_json::json!({
                     "allOf": [{ "$ref": "#/$defs/ToolSettings" }, { "type": "object", "properties": keys }]
@@ -195,7 +215,10 @@ mod tests {
         assert_eq!(file.panels.left.width, Some(400.));
         assert!(file.panels.left.enabled, "unset fields take their defaults");
         assert!(file.panels.top.enabled);
-        assert!(file.hide_from_capture, "panels are hidden from capture unless turned off");
+        assert!(
+            file.hide_from_capture,
+            "panels are hidden from capture unless turned off"
+        );
         assert_eq!(file.plugin_places.get("scratchpad"), Some(&Place::Right));
         assert_eq!(file.plugins_enabled.get("pomodoro"), Some(&false));
     }
@@ -220,9 +243,17 @@ mod tests {
 
     #[test]
     fn rejects_an_unknown_place_or_window_type() {
-        assert!(serde_json::from_str::<SettingsFile>(r#"{ "tools": { "scratchpad": { "place": "middle" } } }"#).is_err());
         assert!(
-            serde_json::from_str::<SettingsFile>(r#"{ "tools": { "scratchpad": { "window_type": "dialog" } } }"#).is_err()
+            serde_json::from_str::<SettingsFile>(
+                r#"{ "tools": { "scratchpad": { "place": "middle" } } }"#
+            )
+            .is_err()
+        );
+        assert!(
+            serde_json::from_str::<SettingsFile>(
+                r#"{ "tools": { "scratchpad": { "window_type": "dialog" } } }"#
+            )
+            .is_err()
         );
     }
 
@@ -251,8 +282,17 @@ mod tests {
     #[test]
     fn schema_names_places_kinds_and_ranges() {
         let schema = serde_json::to_string(&schemars::schema_for!(SettingsFile)).unwrap();
-        for expected in [r#""left""#, r#""bottom""#, r#""normal""#, r#""maximum":800"#, "hotkey"] {
-            assert!(schema.contains(expected), "schema lacks {expected}: {schema}");
+        for expected in [
+            r#""left""#,
+            r#""bottom""#,
+            r#""normal""#,
+            r#""maximum":800"#,
+            "hotkey",
+        ] {
+            assert!(
+                schema.contains(expected),
+                "schema lacks {expected}: {schema}"
+            );
         }
         assert!(!schema.contains("plugin_places"));
         assert!(!schema.contains("tool_places"));
@@ -260,8 +300,10 @@ mod tests {
 
     #[test]
     fn keeps_a_tools_own_keys_beside_sols() {
-        let file: SettingsFile =
-            serde_json::from_str(r#"{ "tools": { "pomodoro": { "window_type": "popup", "work_minutes": 30 } } }"#).unwrap();
+        let file: SettingsFile = serde_json::from_str(
+            r#"{ "tools": { "pomodoro": { "window_type": "popup", "work_minutes": 30 } } }"#,
+        )
+        .unwrap();
         let pomodoro = &file.tools["pomodoro"];
         assert_eq!(pomodoro.window_type, Some(WindowType::Popup));
         assert_eq!(pomodoro.own["work_minutes"], 30);
@@ -274,6 +316,9 @@ mod tests {
     fn schema_has_each_tools_own_keys() {
         let keys = serde_json::json!({ "work_minutes": { "type": "integer" } });
         let schema = SettingsFile::schema(&[("pomodoro", &keys)]);
-        assert_eq!(schema["properties"]["tools"]["properties"]["pomodoro"]["allOf"][1]["properties"], keys);
+        assert_eq!(
+            schema["properties"]["tools"]["properties"]["pomodoro"]["allOf"][1]["properties"],
+            keys
+        );
     }
 }

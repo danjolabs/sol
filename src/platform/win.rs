@@ -25,7 +25,11 @@ pub struct Hotkey {
 enum HotkeyRequest {
     /// Registers the slot's first free chord of `candidates` in place of its
     /// current one; with none free, keeps the current one. No candidates: none.
-    Bind { slot: usize, candidates: Vec<Chord>, reply: std::sync::mpsc::Sender<Result<Option<Chord>, String>> },
+    Bind {
+        slot: usize,
+        candidates: Vec<Chord>,
+        reply: std::sync::mpsc::Sender<Result<Option<Chord>, String>>,
+    },
     /// Unregisters every chord, or registers them again, so they reach Sol's
     /// own windows while a new one is being recorded.
     Pause(bool),
@@ -100,7 +104,11 @@ impl Chord {
         if modifiers == 0 {
             return Err(format!("`{s}`: needs a modifier"));
         }
-        Ok(Chord { modifiers, vk, label: s.trim().to_string() })
+        Ok(Chord {
+            modifiers,
+            vk,
+            label: s.trim().to_string(),
+        })
     }
 }
 
@@ -109,7 +117,11 @@ fn vk_of(key: &str) -> Option<u32> {
     if b.len() == 1 && b[0].is_ascii_alphanumeric() {
         return Some(b[0].to_ascii_uppercase() as u32);
     }
-    if let Some(n) = key.strip_prefix('f').and_then(|n| n.parse::<u32>().ok()).filter(|n| (1..=24).contains(n)) {
+    if let Some(n) = key
+        .strip_prefix('f')
+        .and_then(|n| n.parse::<u32>().ok())
+        .filter(|n| (1..=24).contains(n))
+    {
         return Some(0x6F + n); // VK_F1 = 0x70
     }
     Some(match key {
@@ -148,15 +160,20 @@ mod imp {
         },
         UI::{
             Input::KeyboardAndMouse::{MOD_NOREPEAT, RegisterHotKey, UnregisterHotKey},
-            Shell::{NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NOTIFYICONDATAW, Shell_NotifyIconW},
+            Shell::{
+                NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NOTIFYICONDATAW,
+                Shell_NotifyIconW,
+            },
             WindowsAndMessaging::{
-                AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu, DispatchMessageW,
-                GetCursorPos, GetForegroundWindow, GetMessageW, GetWindowThreadProcessId, HWND_TOPMOST, PostThreadMessageW,
-                IDI_APPLICATION, IsIconic, IsWindow, LoadIconW, MF_SEPARATOR, MF_STRING, MSG, PostMessageW,
-                RegisterClassW, RegisterWindowMessageW, SW_HIDE, SW_RESTORE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
-                SWP_SHOWWINDOW, SetForegroundWindow, SetWindowPos, ShowWindow, TPM_BOTTOMALIGN, TPM_RETURNCMD,
-                TPM_RIGHTBUTTON, TrackPopupMenu, TranslateMessage, WM_APP, WM_CONTEXTMENU, WM_HOTKEY, WM_LBUTTONUP,
-                WM_NULL, WM_RBUTTONUP, WNDCLASSW,
+                AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu,
+                DispatchMessageW, GetCursorPos, GetForegroundWindow, GetMessageW,
+                GetWindowThreadProcessId, HWND_TOPMOST, IDI_APPLICATION, IsIconic, IsWindow,
+                LoadIconW, MF_SEPARATOR, MF_STRING, MSG, PostMessageW, PostThreadMessageW,
+                RegisterClassW, RegisterWindowMessageW, SW_HIDE, SW_RESTORE, SWP_NOACTIVATE,
+                SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW, SetForegroundWindow, SetWindowPos,
+                ShowWindow, TPM_BOTTOMALIGN, TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenu,
+                TranslateMessage, WM_APP, WM_CONTEXTMENU, WM_HOTKEY, WM_LBUTTONUP, WM_NULL,
+                WM_RBUTTONUP, WNDCLASSW,
             },
         },
     };
@@ -168,7 +185,14 @@ mod imp {
     static WIN_THREAD: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 
     fn register(slot: usize, chord: &Chord) -> bool {
-        unsafe { RegisterHotKey(std::ptr::null_mut(), slot as i32 + 1, chord.modifiers | MOD_NOREPEAT, chord.vk) != 0 }
+        unsafe {
+            RegisterHotKey(
+                std::ptr::null_mut(),
+                slot as i32 + 1,
+                chord.modifiers | MOD_NOREPEAT,
+                chord.vk,
+            ) != 0
+        }
     }
 
     fn unregister(slot: usize) {
@@ -187,7 +211,11 @@ mod imp {
     /// hotkey). Keeps its current chord if none is free.
     pub fn rebind(slot: usize, candidates: Vec<Chord>) -> Result<Option<Chord>, String> {
         let (reply, answer) = std::sync::mpsc::channel();
-        if !post(HotkeyRequest::Bind { slot, candidates, reply }) {
+        if !post(HotkeyRequest::Bind {
+            slot,
+            candidates,
+            reply,
+        }) {
             return Err("the hotkey thread isn't running".into());
         }
         answer
@@ -217,7 +245,11 @@ mod imp {
                     }
                 }
                 HotkeyRequest::Pause(_) => {}
-                HotkeyRequest::Bind { slot, candidates, reply } => {
+                HotkeyRequest::Bind {
+                    slot,
+                    candidates,
+                    reply,
+                } => {
                     let Some(old) = current.get(slot).cloned() else {
                         let _ = reply.send(Err(format!("no hotkey slot {slot}")));
                         continue;
@@ -230,10 +262,16 @@ mod imp {
                     } else if *paused {
                         Ok(candidates.first().cloned())
                     } else {
-                        candidates.iter().find(|c| register(slot, c)).cloned().map(Some).ok_or_else(|| {
-                            let tried: Vec<&str> = candidates.iter().map(|c| c.label.as_str()).collect();
-                            format!("{} taken by another app", tried.join(", "))
-                        })
+                        candidates
+                            .iter()
+                            .find(|c| register(slot, c))
+                            .cloned()
+                            .map(Some)
+                            .ok_or_else(|| {
+                                let tried: Vec<&str> =
+                                    candidates.iter().map(|c| c.label.as_str()).collect();
+                                format!("{} taken by another app", tried.join(", "))
+                            })
                     };
                     match &result {
                         Ok(chord) => current[slot] = chord.clone(),
@@ -302,8 +340,15 @@ mod imp {
             GetCursorPos(&mut p);
             // Without these two, the menu doesn't close when you click elsewhere.
             SetForegroundWindow(h);
-            let picked =
-                TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON | TPM_BOTTOMALIGN, p.x, p.y, 0, h, std::ptr::null());
+            let picked = TrackPopupMenu(
+                menu,
+                TPM_RETURNCMD | TPM_RIGHTBUTTON | TPM_BOTTOMALIGN,
+                p.x,
+                p.y,
+                0,
+                h,
+                std::ptr::null(),
+            );
             PostMessageW(h, WM_NULL, 0, 0);
             DestroyMenu(menu);
             match picked as usize {
@@ -315,7 +360,12 @@ mod imp {
         }
     }
 
-    unsafe extern "system" fn tray_proc(h: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    unsafe extern "system" fn tray_proc(
+        h: HWND,
+        msg: u32,
+        wparam: WPARAM,
+        lparam: LPARAM,
+    ) -> LRESULT {
         if msg == WM_TRAY {
             match (lparam as u32) & 0xFFFF {
                 WM_LBUTTONUP => push_tray(TrayAction::Open),
@@ -337,7 +387,10 @@ mod imp {
     fn create_tray(tray: Arc<Tray>) {
         let _ = TRAY.set(tray);
         unsafe {
-            TASKBAR_CREATED.store(RegisterWindowMessageW(wide("TaskbarCreated").as_ptr()), Ordering::Relaxed);
+            TASKBAR_CREATED.store(
+                RegisterWindowMessageW(wide("TaskbarCreated").as_ptr()),
+                Ordering::Relaxed,
+            );
             let instance = GetModuleHandleW(std::ptr::null());
             let class = wide("SolTray");
             let mut wc: WNDCLASSW = zeroed();
@@ -377,7 +430,10 @@ mod imp {
     /// first of its candidate chords that Windows lets us register (hotkey id =
     /// slot index + 1). Returns once registration is done: per slot, the chord
     /// or why none.
-    pub fn spawn_win_thread(slots: Vec<(Vec<Chord>, Arc<Hotkey>)>, tray: Arc<Tray>) -> Vec<Result<Chord, String>> {
+    pub fn spawn_win_thread(
+        slots: Vec<(Vec<Chord>, Arc<Hotkey>)>,
+        tray: Arc<Tray>,
+    ) -> Vec<Result<Chord, String>> {
         let (tx, rx) = std::sync::mpsc::channel();
         let count = slots.len();
         std::thread::Builder::new()
@@ -392,13 +448,19 @@ mod imp {
                         if candidates.is_empty() {
                             return Err("no hotkey set".into());
                         }
-                        candidates.iter().find(|c| register(i, c)).cloned().ok_or_else(|| {
-                            let tried: Vec<&str> = candidates.iter().map(|c| c.label.as_str()).collect();
-                            format!("{} taken by another app", tried.join(", "))
-                        })
+                        candidates
+                            .iter()
+                            .find(|c| register(i, c))
+                            .cloned()
+                            .ok_or_else(|| {
+                                let tried: Vec<&str> =
+                                    candidates.iter().map(|c| c.label.as_str()).collect();
+                                format!("{} taken by another app", tried.join(", "))
+                            })
                     })
                     .collect();
-                let mut current: Vec<Option<Chord>> = results.iter().map(|r| r.as_ref().ok().cloned()).collect();
+                let mut current: Vec<Option<Chord>> =
+                    results.iter().map(|r| r.as_ref().ok().cloned()).collect();
                 let mut paused = false;
                 let _ = tx.send(results);
                 create_tray(tray);
@@ -424,7 +486,8 @@ mod imp {
                 }
             })
             .expect("spawn hotkey thread");
-        rx.recv().unwrap_or_else(|_| vec![Err("hotkey thread failed".into()); count])
+        rx.recv()
+            .unwrap_or_else(|_| vec![Err("hotkey thread failed".into()); count])
     }
 
     pub fn foreground() -> Option<NativeHandle> {
@@ -469,7 +532,10 @@ mod imp {
                 0,
                 0,
                 0,
-                SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW | if activate { 0 } else { SWP_NOACTIVATE },
+                SWP_NOMOVE
+                    | SWP_NOSIZE
+                    | SWP_SHOWWINDOW
+                    | if activate { 0 } else { SWP_NOACTIVATE },
             );
         }
         if activate {
@@ -484,7 +550,10 @@ mod imp {
     }
 
     pub fn open_folder(path: &std::path::Path) -> std::io::Result<()> {
-        std::process::Command::new("explorer").arg(path).spawn().map(|_| ())
+        std::process::Command::new("explorer")
+            .arg(path)
+            .spawn()
+            .map(|_| ())
     }
 
     pub fn is_visible(h: NativeHandle) -> bool {
@@ -512,7 +581,10 @@ mod imp {
                     0,
                     0,
                     0,
-                    SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW | if activate { 0 } else { SWP_NOACTIVATE },
+                    SWP_NOMOVE
+                        | SWP_NOSIZE
+                        | SWP_SHOWWINDOW
+                        | if activate { 0 } else { SWP_NOACTIVATE },
                 );
             }
         }
@@ -529,19 +601,25 @@ mod imp {
     /// it while the window has the maximized style.
     fn show_maximized_inactive(h: NativeHandle) {
         use windows_sys::Win32::{
-            Graphics::Gdi::{GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow},
+            Graphics::Gdi::{
+                GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow,
+            },
             UI::{
                 HiDpi::{GetDpiForWindow, GetSystemMetricsForDpi},
                 WindowsAndMessaging::{
-                    GWL_STYLE, GetWindowLongPtrW, HWND_TOP, SM_CXPADDEDBORDER, SM_CXSIZEFRAME, SM_CYSIZEFRAME,
-                    SWP_FRAMECHANGED, SetWindowLongPtrW, WS_MAXIMIZE,
+                    GWL_STYLE, GetWindowLongPtrW, HWND_TOP, SM_CXPADDEDBORDER, SM_CXSIZEFRAME,
+                    SM_CYSIZEFRAME, SWP_FRAMECHANGED, SetWindowLongPtrW, WS_MAXIMIZE,
                 },
             },
         };
         unsafe {
             let mut info: MONITORINFO = zeroed();
             info.cbSize = size_of::<MONITORINFO>() as u32;
-            if GetMonitorInfoW(MonitorFromWindow(hwnd(h), MONITOR_DEFAULTTONEAREST), &mut info) == 0 {
+            if GetMonitorInfoW(
+                MonitorFromWindow(hwnd(h), MONITOR_DEFAULTTONEAREST),
+                &mut info,
+            ) == 0
+            {
                 return;
             }
             let dpi = GetDpiForWindow(hwnd(h));
@@ -568,7 +646,8 @@ mod imp {
     fn ensure_on_screen(h: NativeHandle) {
         use windows_sys::Win32::{
             Graphics::Gdi::{
-                GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITOR_DEFAULTTONULL, MONITORINFO, MonitorFromWindow,
+                GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITOR_DEFAULTTONULL, MONITORINFO,
+                MonitorFromWindow,
             },
             UI::WindowsAndMessaging::SWP_NOZORDER,
         };
@@ -579,7 +658,11 @@ mod imp {
             let mut info: MONITORINFO = zeroed();
             info.cbSize = size_of::<MONITORINFO>() as u32;
             let Some(r) = rect(h) else { return };
-            if GetMonitorInfoW(MonitorFromWindow(hwnd(h), MONITOR_DEFAULTTONEAREST), &mut info) == 0 {
+            if GetMonitorInfoW(
+                MonitorFromWindow(hwnd(h), MONITOR_DEFAULTTONEAREST),
+                &mut info,
+            ) == 0
+            {
                 return;
             }
             let a = info.rcWork;
@@ -587,7 +670,15 @@ mod imp {
             let height = (r.bottom - r.top).min(a.bottom - a.top);
             let x = r.left.clamp(a.left, a.right - width);
             let y = r.top.clamp(a.top, a.bottom - height);
-            SetWindowPos(hwnd(h), std::ptr::null_mut(), x, y, width, height, SWP_NOZORDER | SWP_NOACTIVATE);
+            SetWindowPos(
+                hwnd(h),
+                std::ptr::null_mut(),
+                x,
+                y,
+                width,
+                height,
+                SWP_NOZORDER | SWP_NOACTIVATE,
+            );
         }
     }
 
@@ -604,18 +695,32 @@ mod imp {
     /// physical pixels, and the window's DPI scale.
     pub fn work_area(h: NativeHandle) -> Option<(Rect, f32)> {
         use windows_sys::Win32::{
-            Graphics::Gdi::{GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow},
+            Graphics::Gdi::{
+                GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow,
+            },
             UI::HiDpi::GetDpiForWindow,
         };
         unsafe {
             let mut info: MONITORINFO = zeroed();
             info.cbSize = size_of::<MONITORINFO>() as u32;
-            if GetMonitorInfoW(MonitorFromWindow(hwnd(h), MONITOR_DEFAULTTONEAREST), &mut info) == 0 {
+            if GetMonitorInfoW(
+                MonitorFromWindow(hwnd(h), MONITOR_DEFAULTTONEAREST),
+                &mut info,
+            ) == 0
+            {
                 return None;
             }
             let a = info.rcWork;
             let scale = GetDpiForWindow(hwnd(h)).max(96) as f32 / 96.;
-            Some((Rect { left: a.left, top: a.top, right: a.right, bottom: a.bottom }, scale))
+            Some((
+                Rect {
+                    left: a.left,
+                    top: a.top,
+                    right: a.right,
+                    bottom: a.bottom,
+                },
+                scale,
+            ))
         }
     }
 
@@ -639,7 +744,15 @@ mod imp {
     /// without showing or activating it.
     pub fn set_rect(h: NativeHandle, r: Rect) {
         unsafe {
-            SetWindowPos(hwnd(h), HWND_TOPMOST, r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOACTIVATE);
+            SetWindowPos(
+                hwnd(h),
+                HWND_TOPMOST,
+                r.left,
+                r.top,
+                r.right - r.left,
+                r.bottom - r.top,
+                SWP_NOACTIVATE,
+            );
         }
     }
 
@@ -665,7 +778,10 @@ mod imp {
 #[cfg(not(windows))]
 mod imp {
     use super::*;
-    pub fn spawn_win_thread(slots: Vec<(Vec<Chord>, Arc<Hotkey>)>, _tray: Arc<Tray>) -> Vec<Result<Chord, String>> {
+    pub fn spawn_win_thread(
+        slots: Vec<(Vec<Chord>, Arc<Hotkey>)>,
+        _tray: Arc<Tray>,
+    ) -> Vec<Result<Chord, String>> {
         let _ = &TRAY_HWND;
         vec![Err("global hotkeys are Windows-only".into()); slots.len()]
     }

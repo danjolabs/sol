@@ -11,7 +11,9 @@ pub const PIPE_NAME: &str = r"\\.\pipe\sol-control";
 
 /// Whether a command-line argument is one of our URLs.
 pub fn is_url(arg: &str) -> bool {
-    arg.len() > SCHEME.len() && arg[..SCHEME.len()].eq_ignore_ascii_case(SCHEME) && arg[SCHEME.len()..].starts_with(':')
+    arg.len() > SCHEME.len()
+        && arg[..SCHEME.len()].eq_ignore_ascii_case(SCHEME)
+        && arg[SCHEME.len()..].starts_with(':')
 }
 
 /// Sends one command (a URL or a bare path such as `panel/left/toggle`) to the
@@ -27,7 +29,8 @@ pub fn request(command: &str) -> std::io::Result<String> {
         time::{Duration, Instant},
     };
     use windows_sys::Win32::{
-        System::Pipes::GetNamedPipeServerProcessId, UI::WindowsAndMessaging::AllowSetForegroundWindow,
+        System::Pipes::GetNamedPipeServerProcessId,
+        UI::WindowsAndMessaging::AllowSetForegroundWindow,
     };
 
     // One pipe instance, busy for the moment it serves another client: retry briefly.
@@ -37,7 +40,9 @@ pub fn request(command: &str) -> std::io::Result<String> {
             Ok(pipe) => break pipe,
             Err(error) => {
                 const ERROR_PIPE_BUSY: i32 = 231;
-                if error.raw_os_error() != Some(ERROR_PIPE_BUSY) || started.elapsed() > Duration::from_secs(2) {
+                if error.raw_os_error() != Some(ERROR_PIPE_BUSY)
+                    || started.elapsed() > Duration::from_secs(2)
+                {
                     return Err(error);
                 }
                 std::thread::sleep(Duration::from_millis(10));
@@ -59,5 +64,8 @@ pub fn request(command: &str) -> std::io::Result<String> {
 
 #[cfg(not(windows))]
 pub fn request(_: &str) -> std::io::Result<String> {
-    Err(std::io::Error::new(std::io::ErrorKind::Unsupported, "control pipe is Windows-only"))
+    Err(std::io::Error::new(
+        std::io::ErrorKind::Unsupported,
+        "control pipe is Windows-only",
+    ))
 }

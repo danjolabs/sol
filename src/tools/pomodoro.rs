@@ -10,8 +10,8 @@ use std::{
 
 use gpui_kit::{
     App, AppContext as _, Context, FocusHandle, FontWeight, InteractiveElement as _, IntoElement,
-    ParentElement as _, Render, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
-    prelude::FluentBuilder as _, px, relative, rgb,
+    ParentElement as _, Render, SharedString, StatefulInteractiveElement as _, Styled as _, Window,
+    div, prelude::FluentBuilder as _, px, relative, rgb,
 };
 
 use serde_json::{Map, Value, json};
@@ -88,10 +88,38 @@ struct Number {
 }
 
 const NUMBERS: [Number; 4] = [
-    Number { key: "work_minutes", name: "Focus (minutes)", min: 5, max: 90, step: 5, default: 25 },
-    Number { key: "short_break_minutes", name: "Short break (minutes)", min: 1, max: 30, step: 1, default: 5 },
-    Number { key: "long_break_minutes", name: "Long break (minutes)", min: 5, max: 60, step: 5, default: 15 },
-    Number { key: "rounds_before_long_break", name: "Rounds before a long break", min: 2, max: 8, step: 1, default: 4 },
+    Number {
+        key: "work_minutes",
+        name: "Focus (minutes)",
+        min: 5,
+        max: 90,
+        step: 5,
+        default: 25,
+    },
+    Number {
+        key: "short_break_minutes",
+        name: "Short break (minutes)",
+        min: 1,
+        max: 30,
+        step: 1,
+        default: 5,
+    },
+    Number {
+        key: "long_break_minutes",
+        name: "Long break (minutes)",
+        min: 5,
+        max: 60,
+        step: 5,
+        default: 15,
+    },
+    Number {
+        key: "rounds_before_long_break",
+        name: "Rounds before a long break",
+        min: 2,
+        max: 8,
+        step: 1,
+        default: 4,
+    },
 ];
 
 const CHIME_KEY: &str = "chime";
@@ -130,7 +158,10 @@ impl Config {
     }
 
     fn values(&self) -> Map<String, Value> {
-        let mut values: Map<String, Value> = NUMBERS.iter().map(|&n| (n.key.to_string(), json!(self.get(n)))).collect();
+        let mut values: Map<String, Value> = NUMBERS
+            .iter()
+            .map(|&n| (n.key.to_string(), json!(self.get(n))))
+            .collect();
         values.insert(CHIME_KEY.into(), json!(self.chime));
         values
     }
@@ -168,7 +199,12 @@ struct Pomodoro {
 impl Pomodoro {
     fn new(config: Config) -> Self {
         let clock = Clock::Paused(config.work);
-        Self { config, phase: Phase::Work, round: 1, clock }
+        Self {
+            config,
+            phase: Phase::Work,
+            round: 1,
+            clock,
+        }
     }
 
     fn duration(&self, phase: Phase) -> Duration {
@@ -200,7 +236,9 @@ impl Pomodoro {
     /// Moves to the next phase, keeping the clock running or paused as it was.
     fn advance(&mut self) {
         self.phase = match self.phase {
-            Phase::Work if self.round.is_multiple_of(self.config.rounds_before_long) => Phase::LongBreak,
+            Phase::Work if self.round.is_multiple_of(self.config.rounds_before_long) => {
+                Phase::LongBreak
+            }
             Phase::Work => Phase::ShortBreak,
             _ => {
                 self.round += 1;
@@ -220,7 +258,8 @@ impl Pomodoro {
 
     /// Takes new durations; a phase not started yet gets its new length.
     fn set_config(&mut self, config: Config) {
-        let untouched = matches!(self.clock, Clock::Paused(left) if left == self.duration(self.phase));
+        let untouched =
+            matches!(self.clock, Clock::Paused(left) if left == self.duration(self.phase));
         self.config = config;
         if untouched {
             self.clock = Clock::Paused(self.duration(self.phase));
@@ -247,8 +286,10 @@ type Shared = Rc<RefCell<Timer>>;
 
 /// The pomodoro tool.
 pub fn tool() -> Tool {
-    let timer: Shared =
-        Rc::new(RefCell::new(Timer { pomodoro: Pomodoro::new(Config::default()), revision: Arc::default() }));
+    let timer: Shared = Rc::new(RefCell::new(Timer {
+        pomodoro: Pomodoro::new(Config::default()),
+        revision: Arc::default(),
+    }));
     let view_timer = timer.clone();
     let page_timer = timer.clone();
     let changed: Arc<Revision> = Arc::default();
@@ -263,10 +304,15 @@ pub fn tool() -> Tool {
             places: &[Place::Top, Place::Bottom],
             window_type: WindowType::Popup,
         },
-        view: Box::new(move |_, cx| Rc::new(cx.new(|cx| PomodoroView::new(view_timer.clone(), false, cx)))),
+        view: Box::new(move |_, cx| {
+            Rc::new(cx.new(|cx| PomodoroView::new(view_timer.clone(), false, cx)))
+        }),
         page: Some(Page {
             label: "Pomodoro",
-            make: Box::new(move |_, cx| cx.new(|cx| PomodoroView::new(page_timer.clone(), true, cx)).into()),
+            make: Box::new(move |_, cx| {
+                cx.new(|cx| PomodoroView::new(page_timer.clone(), true, cx))
+                    .into()
+            }),
         }),
         start: Some(Box::new(move |cx| spawn_clock(timer, cx))),
         save: None,
@@ -282,7 +328,10 @@ pub fn tool() -> Tool {
             schema: Config::schema(),
             changed,
             view: Box::new(move |_, cx| {
-                cx.new(|cx| PomodoroSettings::new(settings_timer.clone(), settings_changed.clone(), cx)).into()
+                cx.new(|cx| {
+                    PomodoroSettings::new(settings_timer.clone(), settings_changed.clone(), cx)
+                })
+                .into()
             }),
         }),
     }
@@ -294,7 +343,9 @@ fn spawn_clock(shared: Shared, cx: &mut App) {
     cx.spawn(async move |cx| {
         let mut shown_secs = None;
         loop {
-            cx.background_executor().timer(Duration::from_millis(100)).await;
+            cx.background_executor()
+                .timer(Duration::from_millis(100))
+                .await;
             let mut timer = shared.borrow_mut();
             let ended = timer.pomodoro.poll();
             if ended && timer.pomodoro.config.chime {
@@ -331,7 +382,11 @@ impl PomodoroView {
             }
         })
         .detach();
-        Self { timer, large, focus: cx.focus_handle() }
+        Self {
+            timer,
+            large,
+            focus: cx.focus_handle(),
+        }
     }
 
     fn act(&self, f: fn(&mut Pomodoro), cx: &mut Context<Self>) {
@@ -348,25 +403,41 @@ impl Render for PomodoroView {
             let timer = self.timer.borrow();
             let p = &timer.pomodoro;
             let secs = p.remaining().as_secs_f64().ceil() as u64;
-            (p.phase, p.round, format!("{:02}:{:02}", secs / 60, secs % 60), p.is_running())
+            (
+                p.phase,
+                p.round,
+                format!("{:02}:{:02}", secs / 60, secs % 60),
+                p.is_running(),
+            )
         };
         let accent = phase.accent();
-        let (caption, digits, button_h, gap) = if self.large { (14., 80., 34., 16.) } else { (13., 56., 30., 12.) };
-        let button = |id: &'static str, label: &'static str, primary: bool, f: fn(&mut Pomodoro)| {
-            div()
-                .id(SharedString::from(id))
-                .flex()
-                .items_center()
-                .justify_center()
-                .h(px(button_h))
-                .px(px(if self.large { 20. } else { 16. }))
-                .rounded(px(button_h / 2.))
-                .text_size(px(caption))
-                .map(|el| if primary { el.bg(rgb(accent)).text_color(rgb(0xffffff)) } else { el.bg(rgb(0xeeeeee)).text_color(rgb(0x18181b)) })
-                .hover(|style| style.opacity(0.85))
-                .on_click(cx.listener(move |this, _, _, cx| this.act(f, cx)))
-                .child(label)
+        let (caption, digits, button_h, gap) = if self.large {
+            (14., 80., 34., 16.)
+        } else {
+            (13., 56., 30., 12.)
         };
+        let button =
+            |id: &'static str, label: &'static str, primary: bool, f: fn(&mut Pomodoro)| {
+                div()
+                    .id(SharedString::from(id))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .h(px(button_h))
+                    .px(px(if self.large { 20. } else { 16. }))
+                    .rounded(px(button_h / 2.))
+                    .text_size(px(caption))
+                    .map(|el| {
+                        if primary {
+                            el.bg(rgb(accent)).text_color(rgb(0xffffff))
+                        } else {
+                            el.bg(rgb(0xeeeeee)).text_color(rgb(0x18181b))
+                        }
+                    })
+                    .hover(|style| style.opacity(0.85))
+                    .on_click(cx.listener(move |this, _, _, cx| this.act(f, cx)))
+                    .child(label)
+            };
 
         div()
             .track_focus(&self.focus)
@@ -382,7 +453,11 @@ impl Render for PomodoroView {
                     .gap(px(8.))
                     .text_size(px(caption))
                     .child(div().text_color(rgb(accent)).child(phase.label()))
-                    .child(div().text_color(rgb(0x71717a)).child(format!("Round {round}"))),
+                    .child(
+                        div()
+                            .text_color(rgb(0x71717a))
+                            .child(format!("Round {round}")),
+                    ),
             )
             .child(
                 div()
@@ -396,7 +471,12 @@ impl Render for PomodoroView {
                 div()
                     .flex()
                     .gap(px(8.))
-                    .child(button("toggle", if running { "Pause" } else { "Start" }, true, Pomodoro::toggle))
+                    .child(button(
+                        "toggle",
+                        if running { "Pause" } else { "Start" },
+                        true,
+                        Pomodoro::toggle,
+                    ))
                     .child(button("skip", "Skip", false, Pomodoro::advance))
                     .child(button("reset", "Reset", false, Pomodoro::reset)),
             )
@@ -464,7 +544,9 @@ impl Render for PomodoroSettings {
                     config.get(number) as f32,
                     steps,
                     Rc::new(move |value, _| {
-                        Self::change(&timer, &changed, |config| config.set(number, value.round() as u32))
+                        Self::change(&timer, &changed, |config| {
+                            config.set(number, value.round() as u32)
+                        })
                     }),
                 );
                 setting_row(number.name, None, control, false)

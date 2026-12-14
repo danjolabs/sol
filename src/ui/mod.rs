@@ -6,27 +6,56 @@ pub mod theme;
 use std::rc::Rc;
 
 use gpui_kit::{
-    AnyElement, AnyView, App, AppContext as _, ClickEvent, Context, FontWeight, InteractiveElement as _,
-    IntoElement, ParentElement as _, Render, SharedString, StatefulInteractiveElement as _, Styled as _, Window,
-    div, prelude::FluentBuilder as _, px, rgb, rgba,
+    AnyElement, AnyView, App, AppContext as _, ClickEvent, Context, FontWeight,
+    InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString,
+    StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _, px,
+    rgb, rgba,
 };
 
 /// Rows in a rounded box, under an optional title and hint.
-pub fn group(title: Option<&str>, hint: Option<&'static str>, rows: Vec<AnyElement>) -> impl IntoElement {
+pub fn group(
+    title: Option<&str>,
+    hint: Option<&'static str>,
+    rows: Vec<AnyElement>,
+) -> impl IntoElement {
     div()
         .flex()
         .flex_col()
         .gap(px(2.))
         .when_some(title, |el, title| {
-            el.child(div().text_size(px(13.)).font_weight(FontWeight::SEMIBOLD).child(SharedString::from(title.to_string())))
+            el.child(
+                div()
+                    .text_size(px(13.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(SharedString::from(title.to_string())),
+            )
         })
         .when_some(hint, |el, hint| {
-            el.child(div().text_size(px(12.)).text_color(rgb(theme::MUTED)).pb(px(6.)).child(hint))
+            el.child(
+                div()
+                    .text_size(px(12.))
+                    .text_color(rgb(theme::MUTED))
+                    .pb(px(6.))
+                    .child(hint),
+            )
         })
-        .child(div().flex().flex_col().rounded(px(8.)).border_1().border_color(rgb(theme::BORDER)).children(rows))
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .rounded(px(8.))
+                .border_1()
+                .border_color(rgb(theme::BORDER))
+                .children(rows),
+        )
 }
 
-pub fn setting_row(name: &str, detail: Option<&str>, control: AnyElement, warn: bool) -> AnyElement {
+pub fn setting_row(
+    name: &str,
+    detail: Option<&str>,
+    control: AnyElement,
+    warn: bool,
+) -> AnyElement {
     div()
         .px(px(12.))
         .py(px(10.))
@@ -42,7 +71,11 @@ pub fn setting_row(name: &str, detail: Option<&str>, control: AnyElement, warn: 
                 .min_w_0()
                 .flex()
                 .flex_col()
-                .child(div().text_size(px(13.)).child(SharedString::from(name.to_string())))
+                .child(
+                    div()
+                        .text_size(px(13.))
+                        .child(SharedString::from(name.to_string())),
+                )
                 .when_some(detail, |el, detail| {
                     el.child(
                         div()
@@ -56,7 +89,11 @@ pub fn setting_row(name: &str, detail: Option<&str>, control: AnyElement, warn: 
         .into_any_element()
 }
 
-pub fn toggle(id: String, on: bool, on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> AnyElement {
+pub fn toggle(
+    id: String,
+    on: bool,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> AnyElement {
     div()
         .id(SharedString::from(id))
         .w(px(40.))
@@ -66,9 +103,21 @@ pub fn toggle(id: String, on: bool, on_click: impl Fn(&ClickEvent, &mut Window, 
         .flex()
         .flex_none()
         .items_center()
-        .map(|el| if on { el.justify_end().bg(rgb(theme::ON)) } else { el.justify_start().bg(rgba(0x0000000f)) })
+        .map(|el| {
+            if on {
+                el.justify_end().bg(rgb(theme::ON))
+            } else {
+                el.justify_start().bg(rgba(0x0000000f))
+            }
+        })
         .on_click(on_click)
-        .child(div().size(px(16.)).rounded(px(8.)).bg(rgb(0xffffff)).shadow_sm())
+        .child(
+            div()
+                .size(px(16.))
+                .rounded(px(8.))
+                .bg(rgb(0xffffff))
+                .shadow_sm(),
+        )
         .into_any_element()
 }
 
@@ -112,7 +161,9 @@ pub fn stepper(id: String, value: f32, steps: Steps, on_change: OnChange) -> Any
                             move |_, _, cx| on_change(to, cx)
                         })
                 } else {
-                    el.text_color(rgb(theme::BORDER)).border_1().border_color(rgb(theme::BORDER))
+                    el.text_color(rgb(theme::BORDER))
+                        .border_1()
+                        .border_color(rgb(theme::BORDER))
                 }
             })
             .child(glyph)
@@ -131,13 +182,32 @@ pub fn stepper(id: String, value: f32, steps: Steps, on_change: OnChange) -> Any
                 .gap(px(4.))
                 .items_center()
                 .tooltip(tip(range))
-                .child(button("minus", "−", false, value - steps.step, value > steps.min))
-                .child(div().w(px(48.)).text_size(px(12.)).text_center().child(format!("{}", value.round())))
-                .child(button("plus", "+", false, value + steps.step, value < steps.max)),
+                .child(button(
+                    "minus",
+                    "−",
+                    false,
+                    value - steps.step,
+                    value > steps.min,
+                ))
+                .child(
+                    div()
+                        .w(px(48.))
+                        .text_size(px(12.))
+                        .text_center()
+                        .child(format!("{}", value.round())),
+                )
+                .child(button(
+                    "plus",
+                    "+",
+                    false,
+                    value + steps.step,
+                    value < steps.max,
+                )),
         )
         .child(
             // Segoe Fluent Icons: Undo.
-            button("reset", "\u{E7A7}", true, steps.reset, value != steps.reset).tooltip(tip(reset)),
+            button("reset", "\u{E7A7}", true, steps.reset, value != steps.reset)
+                .tooltip(tip(reset)),
         )
         .into_any_element()
 }
@@ -178,7 +248,11 @@ pub fn segment(
         .rounded(px(6.))
         .text_size(px(12.))
         .bg(rgb(if on { theme::SOLID } else { theme::CHROME }))
-        .text_color(rgb(if on { theme::SOLID_FOREGROUND } else { theme::FOREGROUND }))
+        .text_color(rgb(if on {
+            theme::SOLID_FOREGROUND
+        } else {
+            theme::FOREGROUND
+        }))
         .on_click(on_click)
         .child(caption)
         .into_any_element()
@@ -202,7 +276,11 @@ pub fn disabled_segment(id: String, caption: &'static str) -> AnyElement {
 }
 
 /// A button whose size doesn't change with its label or state.
-pub fn fixed_button(id: String, label: &'static str, enabled: bool) -> gpui_kit::Stateful<gpui_kit::Div> {
+pub fn fixed_button(
+    id: String,
+    label: &'static str,
+    enabled: bool,
+) -> gpui_kit::Stateful<gpui_kit::Div> {
     div()
         .id(SharedString::from(id))
         .w(px(64.))
@@ -217,7 +295,9 @@ pub fn fixed_button(id: String, label: &'static str, enabled: bool) -> gpui_kit:
         .border_color(rgb(theme::BORDER))
         .map(|el| {
             if enabled {
-                el.bg(rgb(theme::CHROME)).text_color(rgb(theme::FOREGROUND)).hover(|style| style.bg(rgb(theme::RAISED)))
+                el.bg(rgb(theme::CHROME))
+                    .text_color(rgb(theme::FOREGROUND))
+                    .hover(|style| style.bg(rgb(theme::RAISED)))
             } else {
                 el.text_color(rgb(theme::BORDER))
             }
@@ -244,7 +324,11 @@ pub fn button(
         .bg(rgb(theme::CHROME))
         .border_1()
         .border_color(rgb(theme::BORDER))
-        .text_color(rgb(if danger { theme::ERROR } else { theme::FOREGROUND }))
+        .text_color(rgb(if danger {
+            theme::ERROR
+        } else {
+            theme::FOREGROUND
+        }))
         .hover(|style| style.bg(rgb(theme::RAISED)))
         .on_click(on_click)
         .child(label)

@@ -6,13 +6,13 @@ use std::{cell::RefCell, io, path::PathBuf, rc::Rc, sync::Arc, time::Duration};
 
 use gpui_kit::base::input::{InputEvent, Textarea, TextareaState};
 use gpui_kit::{
-    AnyView, App, AppContext as _, Context, Entity, Focusable as _, IntoElement, ParentElement as _,
-    Render, SharedString, Styled as _, Subscription, Window, div, px, rgb,
+    AnyView, App, AppContext as _, Context, Entity, Focusable as _, IntoElement,
+    ParentElement as _, Render, SharedString, Styled as _, Subscription, Window, div, px, rgb,
 };
 
 use super::{Entry, Page, Tool, ToolView};
 use crate::{
-    host::{WindowType, Place, data_dir},
+    host::{Place, WindowType, data_dir},
     revision::Revision,
 };
 
@@ -38,7 +38,10 @@ pub fn tool() -> Tool {
         }),
         page: Some(Page {
             label: "Scratchpad",
-            make: Box::new(move |window, cx| cx.new(|cx| Scratchpad::new(page_store.clone(), true, window, cx)).into()),
+            make: Box::new(move |window, cx| {
+                cx.new(|cx| Scratchpad::new(page_store.clone(), true, window, cx))
+                    .into()
+            }),
         }),
         start: None,
         save: Some(Box::new(move || Ok(store.borrow_mut().save()?))),
@@ -62,7 +65,12 @@ type SharedStore = Rc<RefCell<Store>>;
 impl Store {
     fn open(path: PathBuf) -> SharedStore {
         let text = std::fs::read_to_string(&path).unwrap_or_default().into();
-        Rc::new(RefCell::new(Store { text, path, dirty: false, revision: Arc::default() }))
+        Rc::new(RefCell::new(Store {
+            text,
+            path,
+            dirty: false,
+            revision: Arc::default(),
+        }))
     }
 
     fn text(&self) -> SharedString {
@@ -114,22 +122,26 @@ impl Scratchpad {
         let editor = cx.new(|cx| TextareaState::new(window, cx).default_value(text));
 
         // Our edits → the store, once typing pauses.
-        let changes = cx.subscribe_in(&editor, window, |this, _, event: &InputEvent, window, cx| {
-            if !matches!(event, InputEvent::Change) {
-                return;
-            }
-            this.edits += 1;
-            let edit = this.edits;
-            cx.spawn_in(window, async move |this, cx| {
-                cx.background_executor().timer(HAND_OVER_AFTER).await;
-                let _ = this.update(cx, |this, cx| {
-                    if this.edits == edit {
-                        this.hand_over(cx);
-                    }
-                });
-            })
-            .detach();
-        });
+        let changes = cx.subscribe_in(
+            &editor,
+            window,
+            |this, _, event: &InputEvent, window, cx| {
+                if !matches!(event, InputEvent::Change) {
+                    return;
+                }
+                this.edits += 1;
+                let edit = this.edits;
+                cx.spawn_in(window, async move |this, cx| {
+                    cx.background_executor().timer(HAND_OVER_AFTER).await;
+                    let _ = this.update(cx, |this, cx| {
+                        if this.edits == edit {
+                            this.hand_over(cx);
+                        }
+                    });
+                })
+                .detach();
+            },
+        );
 
         // The other editor's edits → here.
         let revision = store.borrow().revision.clone();
@@ -137,14 +149,24 @@ impl Scratchpad {
             let mut seen = revision.get();
             loop {
                 seen = revision.changed(seen).await;
-                if this.update_in(cx, |this, window, cx| this.take_over(window, cx)).is_err() {
+                if this
+                    .update_in(cx, |this, window, cx| this.take_over(window, cx))
+                    .is_err()
+                {
                     break;
                 }
             }
         })
         .detach();
 
-        Self { editor, store, synced, edits: 0, page, _changes: changes }
+        Self {
+            editor,
+            store,
+            synced,
+            edits: 0,
+            page,
+            _changes: changes,
+        }
     }
 
     /// Hands this editor's text to the store if it changed.
@@ -162,7 +184,8 @@ impl Scratchpad {
         if theirs != self.synced {
             self.synced = theirs.clone();
             if theirs != self.editor.read(cx).value() {
-                self.editor.update(cx, |editor, cx| editor.set_value(theirs, window, cx));
+                self.editor
+                    .update(cx, |editor, cx| editor.set_value(theirs, window, cx));
                 cx.notify();
             }
         }
@@ -172,7 +195,11 @@ impl Scratchpad {
 impl Render for Scratchpad {
     fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
         if !self.page {
-            return div().size_full().p_2().text_sm().child(Textarea::new(&self.editor));
+            return div()
+                .size_full()
+                .p_2()
+                .text_sm()
+                .child(Textarea::new(&self.editor));
         }
         div()
             .size_full()
@@ -201,7 +228,11 @@ impl ToolView for Entity<Scratchpad> {
     }
 
     fn focus(&self, window: &mut Window, cx: &mut App) {
-        self.read(cx).editor.read(cx).focus_handle(cx).focus(window, cx);
+        self.read(cx)
+            .editor
+            .read(cx)
+            .focus_handle(cx)
+            .focus(window, cx);
     }
 
     fn sync(&self, cx: &mut App) {

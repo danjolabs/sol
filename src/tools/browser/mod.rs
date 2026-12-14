@@ -6,10 +6,13 @@
 use std::{cell::RefCell, rc::Rc, sync::Arc};
 
 use gpui_kit::{
-    AppContext as _, Context, Entity, Focusable as _, InteractiveElement as _, IntoElement, ParentElement as _,
-    Render, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Window, div,
-    prelude::FluentBuilder as _, px, rgb,
+    AppContext as _, Context, Entity, Focusable as _, InteractiveElement as _, IntoElement,
+    ParentElement as _, Render, SharedString, StatefulInteractiveElement as _, Styled as _,
+    Subscription, Window,
     base::input::{Input, InputEvent, InputState},
+    div,
+    prelude::FluentBuilder as _,
+    px, rgb,
 };
 use gpui_webview::WebView;
 use serde_json::{Map, Value, json};
@@ -17,7 +20,7 @@ use wry::{PageLoadEvent, WebContext, WebViewBuilder};
 
 use super::{Entry, OwnSettings, Tool, ToolView};
 use crate::{
-    host::{WindowType, Place, data_dir},
+    host::{Place, WindowType, data_dir},
     revision::Revision,
     ui::{setting_row, theme},
 };
@@ -83,7 +86,10 @@ impl State {
 /// The browser tool, at the address in `saved` (`{ "url": ... }`), else at
 /// its home page once settings are loaded.
 pub fn tool(saved: Option<&Value>) -> Tool {
-    let url = saved.and_then(|v| v["url"].as_str()).unwrap_or_default().to_string();
+    let url = saved
+        .and_then(|v| v["url"].as_str())
+        .unwrap_or_default()
+        .to_string();
     let state = Rc::new(State {
         url: RefCell::new(url),
         navigated: Arc::default(),
@@ -104,14 +110,23 @@ pub fn tool(saved: Option<&Value>) -> Tool {
             places: &[Place::Left, Place::Right],
             window_type: WindowType::Popup,
         },
-        view: Box::new(move |window, cx| Rc::new(cx.new(|cx| Browser::new(state.clone(), window, cx)))),
+        view: Box::new(move |window, cx| {
+            Rc::new(cx.new(|cx| Browser::new(state.clone(), window, cx)))
+        }),
         page: None,
         start: None,
         save: None,
-        state: Some(Box::new(move || json!({ "url": *saved_state.url.borrow() }))),
+        state: Some(Box::new(
+            move || json!({ "url": *saved_state.url.borrow() }),
+        )),
         settings: Some(OwnSettings {
             load: Box::new(move |values| {
-                let home = values.get(HOME_KEY).and_then(Value::as_str).unwrap_or_default().trim().to_string();
+                let home = values
+                    .get(HOME_KEY)
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .trim()
+                    .to_string();
                 *load_state.home.borrow_mut() = home;
                 if load_state.url.borrow().is_empty() {
                     let url = load_state.home_url();
@@ -131,7 +146,15 @@ pub fn tool(saved: Option<&Value>) -> Tool {
             }),
             changed,
             view: Box::new(move |window, cx| {
-                cx.new(|cx| BrowserSettings::new(settings_state.clone(), settings_changed.clone(), window, cx)).into()
+                cx.new(|cx| {
+                    BrowserSettings::new(
+                        settings_state.clone(),
+                        settings_changed.clone(),
+                        window,
+                        cx,
+                    )
+                })
+                .into()
             }),
         }),
     }
@@ -160,7 +183,11 @@ fn origin(url: &str) -> Option<&str> {
 
 /// What the address bar shows for `url`: nothing for the empty page.
 fn shown_address(url: &str) -> String {
-    if url == BLANK { String::new() } else { url.to_string() }
+    if url == BLANK {
+        String::new()
+    } else {
+        url.to_string()
+    }
 }
 
 struct Browser {
@@ -179,14 +206,21 @@ impl Browser {
             *state.url.borrow_mut() = url;
         }
         let url = shown_address(&state.url.borrow());
-        let address =
-            cx.new(|cx| InputState::new(window, cx).placeholder("Address").default_value(SharedString::from(url)));
-        let enter = cx.subscribe_in(&address, window, |this, address, event: &InputEvent, _, cx| {
-            if let InputEvent::PressEnter { .. } = event {
-                let url = normalize(&address.read(cx).value());
-                this.go(&url, cx);
-            }
+        let address = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder("Address")
+                .default_value(SharedString::from(url))
         });
+        let enter = cx.subscribe_in(
+            &address,
+            window,
+            |this, address, event: &InputEvent, _, cx| {
+                if let InputEvent::PressEnter { .. } = event {
+                    let url = normalize(&address.read(cx).value());
+                    this.go(&url, cx);
+                }
+            },
+        );
 
         // The page navigated (links, redirects): show where it went.
         let navigated = state.navigated.clone();
@@ -196,7 +230,8 @@ impl Browser {
                 seen = navigated.changed(seen).await;
                 let updated = this.update_in(cx, |this, window, cx| {
                     let url = shown_address(&this.state.url.borrow());
-                    this.address.update(cx, |address, cx| address.set_value(url, window, cx));
+                    this.address
+                        .update(cx, |address, cx| address.set_value(url, window, cx));
                 });
                 if updated.is_err() {
                     break;
@@ -220,9 +255,17 @@ impl Browser {
                         return;
                     }
                     let reported = this.state.reported.take();
-                    let Some(Ok(current)) = this.page.as_ref().map(|page| page.read(cx).raw().url()) else { return };
+                    let Some(Ok(current)) =
+                        this.page.as_ref().map(|page| page.read(cx).raw().url())
+                    else {
+                        return;
+                    };
                     let url = match reported {
-                        Some(reported) if origin(&reported).is_some_and(|o| origin(&current) == Some(o)) => reported,
+                        Some(reported)
+                            if origin(&reported).is_some_and(|o| origin(&current) == Some(o)) =>
+                        {
+                            reported
+                        }
                         _ => current,
                     };
                     this.state.set_url(url);
@@ -234,7 +277,13 @@ impl Browser {
         })
         .detach();
 
-        Self { state, address, page: None, error: None, _enter: enter }
+        Self {
+            state,
+            address,
+            page: None,
+            error: None,
+            _enter: enter,
+        }
     }
 
     fn open_page(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -337,17 +386,31 @@ impl Render for Browser {
                 let home = this.state.home_url();
                 this.go(&home, cx);
             }))
-            .child(div().flex_1().min_w_0().px(px(6.)).text_size(px(12.)).child(Input::new(&self.address)));
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .px(px(6.))
+                    .text_size(px(12.))
+                    .child(Input::new(&self.address)),
+            );
 
-        div().size_full().flex().flex_col().child(bar).child(div().flex_1().min_h_0().map(|el| {
-            match (&self.page, &self.error) {
-                (Some(page), _) => el.child(page.clone()),
-                (None, Some(error)) => {
-                    el.p_4().text_sm().text_color(rgb(0xdc2626)).child(SharedString::from(error.clone()))
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .child(bar)
+            .child(div().flex_1().min_h_0().map(|el| {
+                match (&self.page, &self.error) {
+                    (Some(page), _) => el.child(page.clone()),
+                    (None, Some(error)) => el
+                        .p_4()
+                        .text_sm()
+                        .text_color(rgb(0xdc2626))
+                        .child(SharedString::from(error.clone())),
+                    (None, None) => el,
                 }
-                (None, None) => el,
-            }
-        }))
+            }))
     }
 }
 
@@ -388,10 +451,17 @@ pub struct BrowserSettings {
 }
 
 impl BrowserSettings {
-    fn new(state: Rc<State>, changed: Arc<Revision>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    fn new(
+        state: Rc<State>,
+        changed: Arc<Revision>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let home = state.home.borrow().clone();
         let home = cx.new(|cx| {
-            InputState::new(window, cx).placeholder("None: an empty page").default_value(SharedString::from(home))
+            InputState::new(window, cx)
+                .placeholder("None: an empty page")
+                .default_value(SharedString::from(home))
         });
         let change = cx.subscribe_in(&home, window, move |_, home, event: &InputEvent, _, cx| {
             if let InputEvent::Change = event {
@@ -399,7 +469,10 @@ impl BrowserSettings {
                 changed.bump();
             }
         });
-        Self { home, _change: change }
+        Self {
+            home,
+            _change: change,
+        }
     }
 }
 
@@ -417,7 +490,12 @@ impl Render for BrowserSettings {
             .border_color(rgb(theme::BORDER))
             .text_size(px(12.))
             .child(Input::new(&self.home));
-        setting_row("Home page", Some("Where a new browser starts and Home goes."), field.into_any_element(), false)
+        setting_row(
+            "Home page",
+            Some("Where a new browser starts and Home goes."),
+            field.into_any_element(),
+            false,
+        )
     }
 }
 
@@ -427,8 +505,14 @@ mod tests {
 
     #[test]
     fn origin_is_scheme_host_and_port() {
-        assert_eq!(origin("https://example.com:8080/a?b#c"), Some("https://example.com:8080"));
-        assert_eq!(origin("https://example.com#top"), Some("https://example.com"));
+        assert_eq!(
+            origin("https://example.com:8080/a?b#c"),
+            Some("https://example.com:8080")
+        );
+        assert_eq!(
+            origin("https://example.com#top"),
+            Some("https://example.com")
+        );
         assert_eq!(origin("https://example.com"), Some("https://example.com"));
         assert_eq!(origin("about:blank"), None);
         assert_eq!(origin("file:///C:/page.html"), None);
