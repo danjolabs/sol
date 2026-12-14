@@ -493,14 +493,16 @@ mod imp {
 
     /// Shows an ordinary (not topmost) window above the others, restored if
     /// minimized and moved back onto a display if none shows it. With
-    /// `activate`, also makes it foreground; `maximize` always does.
+    /// `activate`, also makes it foreground.
     pub fn show_window(h: NativeHandle, activate: bool, maximize: bool) {
         use windows_sys::Win32::UI::WindowsAndMessaging::{HWND_TOP, SW_SHOWMAXIMIZED};
         restore(h);
         ensure_on_screen(h);
         unsafe {
-            if maximize {
+            if maximize && activate {
                 ShowWindow(hwnd(h), SW_SHOWMAXIMIZED);
+            } else if maximize {
+                show_maximized_inactive(h);
             } else {
                 SetWindowPos(
                     hwnd(h),
@@ -515,6 +517,48 @@ mod imp {
         }
         if activate {
             bring_to_front(h);
+        }
+    }
+
+    /// Every ShowWindow command that maximizes also activates, so this
+    /// maximizes the hidden window by hand: the maximized style, then the
+    /// rect Windows gives a maximized window (the work area grown by the
+    /// resize frame, which GPUI's frame takes back off), shown without
+    /// activating. The restored rect stays as it was: Windows doesn't record
+    /// it while the window has the maximized style.
+    fn show_maximized_inactive(h: NativeHandle) {
+        use windows_sys::Win32::{
+            Graphics::Gdi::{GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow},
+            UI::{
+                HiDpi::{GetDpiForWindow, GetSystemMetricsForDpi},
+                WindowsAndMessaging::{
+                    GWL_STYLE, GetWindowLongPtrW, HWND_TOP, SM_CXPADDEDBORDER, SM_CXSIZEFRAME, SM_CYSIZEFRAME,
+                    SWP_FRAMECHANGED, SetWindowLongPtrW, WS_MAXIMIZE,
+                },
+            },
+        };
+        unsafe {
+            let mut info: MONITORINFO = zeroed();
+            info.cbSize = size_of::<MONITORINFO>() as u32;
+            if GetMonitorInfoW(MonitorFromWindow(hwnd(h), MONITOR_DEFAULTTONEAREST), &mut info) == 0 {
+                return;
+            }
+            let dpi = GetDpiForWindow(hwnd(h));
+            let padding = GetSystemMetricsForDpi(SM_CXPADDEDBORDER, dpi);
+            let fx = GetSystemMetricsForDpi(SM_CXSIZEFRAME, dpi) + padding;
+            let fy = GetSystemMetricsForDpi(SM_CYSIZEFRAME, dpi) + padding;
+            let a = info.rcWork;
+            let style = GetWindowLongPtrW(hwnd(h), GWL_STYLE);
+            SetWindowLongPtrW(hwnd(h), GWL_STYLE, style | WS_MAXIMIZE as isize);
+            SetWindowPos(
+                hwnd(h),
+                HWND_TOP,
+                a.left - fx,
+                a.top - fy,
+                a.right - a.left + 2 * fx,
+                a.bottom - a.top + 2 * fy,
+                SWP_FRAMECHANGED | SWP_SHOWWINDOW | SWP_NOACTIVATE,
+            );
         }
     }
 
