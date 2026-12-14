@@ -9,7 +9,8 @@ use gpui_kit::{
 
 mod settings;
 
-use super::{Shared, theme};
+use super::Shared;
+use crate::ui::theme;
 use settings::SettingsView;
 use crate::tools::Tool;
 

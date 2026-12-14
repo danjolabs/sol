@@ -1,5 +1,7 @@
 //! Controls shared by Sol's Settings page and the tools' own settings: rows,
-//! groups, switches, steppers, segments and buttons.
+//! groups, switches, steppers, segments and buttons; and `theme.rs`, Sol's colours.
+
+pub mod theme;
 
 use std::rc::Rc;
 
@@ -8,8 +10,6 @@ use gpui_kit::{
     IntoElement, ParentElement as _, Render, SharedString, StatefulInteractiveElement as _, Styled as _, Window,
     div, prelude::FluentBuilder as _, px, rgb, rgba,
 };
-
-use crate::host::theme;
 
 /// Rows in a rounded box, under an optional title and hint.
 pub fn group(title: Option<&str>, hint: Option<&'static str>, rows: Vec<AnyElement>) -> impl IntoElement {

@@ -4,7 +4,7 @@
 //!
 //! - `panel.rs`: a panel window's root view.
 //! - `tool_window.rs`: a `normal` tool's window.
-//! - `main_window/`: the main window and its Settings page; `theme.rs`: Sol's colours.
+//! - `main_window/`: the main window and its Settings page.
 //! - `files/`: `settings.json` and `state.json`.
 //! - `control.rs`, `control_client.rs`: `sol://` URLs and the control pipe.
 
@@ -12,7 +12,6 @@ mod control;
 pub mod control_client;
 mod main_window;
 mod files;
-pub mod theme;
 mod panel;
 mod tool_window;
 

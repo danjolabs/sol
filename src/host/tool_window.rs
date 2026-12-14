@@ -13,9 +13,8 @@ use super::{
     Command, WindowType, Panel, Shared,
     files::state::{WindowMode, WindowState},
     main_window::title_bar,
-    theme,
 };
-use crate::{platform::win, tools::ToolView};
+use crate::{platform::win, tools::ToolView, ui::theme};
 
 pub struct ToolRoot {
     state: Shared,
