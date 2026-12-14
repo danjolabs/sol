@@ -13,7 +13,7 @@ use gpui_kit::{
 };
 use gpui_webview::WebView;
 use serde_json::{Map, Value, json};
-use wry::{WebContext, WebViewBuilder};
+use wry::{PageLoadEvent, WebContext, WebViewBuilder};
 
 use super::{Entry, OwnSettings, Tool, ToolView};
 use crate::{
@@ -26,11 +26,42 @@ use crate::{
 const BLANK: &str = "about:blank";
 const HOME_KEY: &str = "home";
 
+/// Tells Sol the main frame's new address when a page changes it without
+/// loading a new page. The Navigation API's `currententrychange` covers every
+/// way to do that (`navigation.navigate` with `intercept`, the History API,
+/// the fragment); engines without it get the History API and fragment events.
+/// The message can arrive before WebView2 has the new address, so it carries
+/// the address itself.
+const WATCH_ADDRESS: &str = r#"(() => {
+    if (window.top !== window) return;
+    const ping = () => window.ipc.postMessage(location.href);
+    if (window.navigation) {
+        navigation.addEventListener("currententrychange", ping);
+        navigation.addEventListener("navigatesuccess", ping);
+        return;
+    }
+    for (const name of ["pushState", "replaceState"]) {
+        const original = history[name];
+        history[name] = function (...args) {
+            const result = original.apply(this, args);
+            ping();
+            return result;
+        };
+    }
+    addEventListener("popstate", ping);
+    addEventListener("hashchange", ping);
+})();"#;
+
 /// What outlives the view: the address, the home page and the WebView2 profile.
 struct State {
     url: RefCell<String>,
     /// Bumped when the page navigates, so the address bar follows.
     navigated: Arc<Revision>,
+    /// Bumped when the page may have changed its address without navigating,
+    /// or a load ended somewhere else than it started.
+    moved: Arc<Revision>,
+    /// The address the page last reported, not yet shown.
+    reported: RefCell<Option<String>>,
     /// As typed in Settings; empty for none.
     home: RefCell<String>,
     context: RefCell<WebContext>,
@@ -56,6 +87,8 @@ pub fn tool(saved: Option<&Value>) -> Tool {
     let state = Rc::new(State {
         url: RefCell::new(url),
         navigated: Arc::default(),
+        moved: Arc::default(),
+        reported: RefCell::default(),
         home: RefCell::default(),
         context: RefCell::new(WebContext::new(Some(data_dir().join("webview")))),
     });
@@ -117,6 +150,14 @@ fn normalize(text: &str) -> String {
     }
 }
 
+/// `https://example.com:8080` of `https://example.com:8080/a?b#c`; none for
+/// an address without a host, such as `about:blank`.
+fn origin(url: &str) -> Option<&str> {
+    let (scheme, rest) = url.split_once("://")?;
+    let end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+    (end > 0).then(|| &url[..scheme.len() + 3 + end])
+}
+
 /// What the address bar shows for `url`: nothing for the empty page.
 fn shown_address(url: &str) -> String {
     if url == BLANK { String::new() } else { url.to_string() }
@@ -164,16 +205,56 @@ impl Browser {
         })
         .detach();
 
+        // The page changed its address in place. What it reported is taken
+        // only within the origin WebView2 shows, since a page can't change
+        // its origin without loading a new page: a page can't make up another
+        // site's address. Not while the address bar has the keyboard, so
+        // typing isn't overwritten.
+        let moved = state.moved.clone();
+        cx.spawn_in(window, async move |this, cx| {
+            let mut seen = moved.get();
+            loop {
+                seen = moved.changed(seen).await;
+                let updated = this.update_in(cx, |this, window, cx| {
+                    if this.address.focus_handle(cx).is_focused(window) {
+                        return;
+                    }
+                    let reported = this.state.reported.take();
+                    let Some(Ok(current)) = this.page.as_ref().map(|page| page.read(cx).raw().url()) else { return };
+                    let url = match reported {
+                        Some(reported) if origin(&reported).is_some_and(|o| origin(&current) == Some(o)) => reported,
+                        _ => current,
+                    };
+                    this.state.set_url(url);
+                });
+                if updated.is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
+
         Self { state, address, page: None, error: None, _enter: enter }
     }
 
     fn open_page(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let url = self.state.url.borrow().clone();
         let on_navigate = self.state.clone();
+        let (on_message, on_load) = (self.state.clone(), self.state.moved.clone());
         let built = {
             let mut context = self.state.context.borrow_mut();
             let builder = WebViewBuilder::new_with_web_context(&mut context)
                 .with_url(url)
+                .with_initialization_script(WATCH_ADDRESS)
+                .with_ipc_handler(move |request| {
+                    *on_message.reported.borrow_mut() = Some(request.into_body());
+                    on_message.moved.bump();
+                })
+                .with_on_page_load_handler(move |event, _| {
+                    if let PageLoadEvent::Finished = event {
+                        on_load.bump();
+                    }
+                })
                 .with_navigation_handler(move |url| {
                     on_navigate.set_url(url);
                     true
@@ -337,5 +418,19 @@ impl Render for BrowserSettings {
             .text_size(px(12.))
             .child(Input::new(&self.home));
         setting_row("Home page", Some("Where a new browser starts and Home goes."), field.into_any_element(), false)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::origin;
+
+    #[test]
+    fn origin_is_scheme_host_and_port() {
+        assert_eq!(origin("https://example.com:8080/a?b#c"), Some("https://example.com:8080"));
+        assert_eq!(origin("https://example.com#top"), Some("https://example.com"));
+        assert_eq!(origin("https://example.com"), Some("https://example.com"));
+        assert_eq!(origin("about:blank"), None);
+        assert_eq!(origin("file:///C:/page.html"), None);
     }
 }
