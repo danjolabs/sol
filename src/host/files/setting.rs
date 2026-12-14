@@ -51,14 +51,13 @@ pub struct ToolSettings {
     /// Off (the default): the app underneath keeps it until you click in.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub focus: Option<bool>,
-    /// `popup`: in its place's panel, on top of other apps. `normal`: a window
-    /// of its own, with a taskbar button. Applied on restart.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[serde(alias = "kind")]
-    pub window_type: Option<WindowType>,
     /// A `popup` tool's panel; where a `normal` tool's window first opens.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub place: Option<Place>,
+    /// `popup`: in its place's panel, on top of other apps. `normal`: a window
+    /// of its own, with a taskbar button. Applied on restart.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub window_type: Option<WindowType>,
     /// The chord that shows and hides the tool, e.g. `Ctrl+Alt+S`. Unset: none
     /// (a `popup` tool still comes with its panel's). Edited here, applied on restart.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -204,7 +203,7 @@ mod tests {
     #[test]
     fn reads_tool_settings() {
         let file: SettingsFile = serde_json::from_str(
-            r#"{ "tools": { "scratchpad": { "kind": "normal", "place": "right", "hotkey": "Ctrl+Alt+S", "focus": true },
+            r#"{ "tools": { "scratchpad": { "window_type": "normal", "place": "right", "hotkey": "Ctrl+Alt+S", "focus": true },
                             "browser": { "enabled": false, "window_type": "normal" } } }"#,
         )
         .unwrap();
@@ -246,7 +245,7 @@ mod tests {
         let text = serde_json::to_string(&file).unwrap();
         assert!(!text.contains("plugin_places"));
         assert!(!text.contains("tool_places"));
-        assert!(text.contains(r#""tools":{"scratchpad":{"enabled":true,"focus":false,"window_type":"popup","place":"right"}}"#), "{text}");
+        assert!(text.contains(r#""tools":{"scratchpad":{"enabled":true,"focus":false,"place":"right","window_type":"popup"}}"#), "{text}");
     }
 
     #[test]
