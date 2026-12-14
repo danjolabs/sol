@@ -19,7 +19,7 @@ use serde_json::{Map, Value, json};
 use super::{Entry, OwnSettings, Page, Tool, ToolView};
 use crate::{
     host::{Place, WindowType},
-    native,
+    platform::native,
     revision::Revision,
     ui::{Steps, setting_row, stepper, toggle},
 };

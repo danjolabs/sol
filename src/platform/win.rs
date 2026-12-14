@@ -10,7 +10,8 @@ use std::{
     },
 };
 
-use crate::{native::NativeHandle, revision::Revision};
+use super::native::NativeHandle;
+use crate::revision::Revision;
 
 /// Presses waiting for the main thread, and a wake-up for it.
 #[derive(Default)]

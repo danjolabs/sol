@@ -13,8 +13,8 @@ use gpui_kit::{
 
 use super::{Command, Panel, Place, Shared, ToolInfo, WindowType, settings_path, theme};
 use crate::{
+    platform::win::Chord,
     ui::{OnChange, Steps, button, disabled_segment, fixed_button, group, segment, setting_row, stepper, toggle},
-    win::Chord,
 };
 
 /// The panels column, and the map in it (16:9).

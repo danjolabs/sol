@@ -10,7 +10,7 @@ use gpui_kit::{
 };
 
 use super::{Command, Place, Shared};
-use crate::{tools::ToolView, win};
+use crate::{platform::win, tools::ToolView};
 
 /// Grab area of a resize handle, logical px.
 const HANDLE: f32 = 6.;

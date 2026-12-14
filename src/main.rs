@@ -8,11 +8,10 @@
 //! - `sol --unregister-scheme`: remove the `sol://` URL handler.
 
 mod host;
-mod native;
+mod platform;
 mod tools;
 mod revision;
 mod ui;
-mod win;
 
 use gpui_kit::App;
 

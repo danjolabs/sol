@@ -33,10 +33,12 @@ use gpui_kit::{
 use serde_json::{Value, json};
 
 use crate::{
-    native::{self, NativeHandle},
+    platform::{
+        native::{self, NativeHandle},
+        win::{self, Chord, Hotkey, Tray, TrayAction},
+    },
     tools::Tool,
     revision::Revision,
-    win::{self, Chord, Hotkey, Tray, TrayAction},
 };
 pub use control::unregister_scheme;
 use panel::PanelRoot;

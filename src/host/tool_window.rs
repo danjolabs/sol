@@ -15,7 +15,7 @@ use super::{
     main_window::title_bar,
     theme,
 };
-use crate::{tools::ToolView, win};
+use crate::{platform::win, tools::ToolView};
 
 pub struct ToolRoot {
     state: Shared,
