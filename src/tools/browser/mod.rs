@@ -17,9 +17,9 @@ use wry::{WebContext, WebViewBuilder};
 
 use super::{Entry, OwnSettings, Tool, ToolView};
 use crate::{
-    host::{WindowType, Place, data_dir, theme},
+    host::{WindowType, Place, data_dir},
     revision::Revision,
-    ui::setting_row,
+    ui::{setting_row, theme},
 };
 
 /// The empty page, shown with an empty address bar.
