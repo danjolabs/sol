@@ -309,15 +309,12 @@ impl Render for SettingsView {
 
 impl SettingsView {
     fn section_list(&self, tools: &[ToolInfo], cx: &mut Context<Self>) -> impl IntoElement {
-        let item = |section: Section, label: String, cx: &mut Context<Self>| {
-            let on = self.section == section;
-            let id = match &section {
-                Section::General(part) => format!("section-general-{}", part.index()),
-                Section::Tool(id) => format!("section-tool-{id}"),
-            };
+        // An entry that opens `section`; `on` highlights it, `indent` puts it
+        // under the page above it.
+        let item = |key: String, section: Section, label: String, indent: bool, on: bool, cx: &mut Context<Self>| {
             div()
-                .id(SharedString::from(id))
-                .pl(px(20.))
+                .id(SharedString::from(format!("section-{key}")))
+                .pl(px(if indent { 20. } else { 8. }))
                 .pr(px(8.))
                 .py(px(5.))
                 .rounded(px(5.))
@@ -337,14 +334,11 @@ impl SettingsView {
                 }))
                 .child(label)
         };
-        let heading = |label: &'static str| {
-            div()
-                .px(px(8.))
-                .pt(px(12.))
-                .pb(px(4.))
-                .text_size(px(13.))
-                .font_weight(FontWeight::SEMIBOLD)
-                .child(label)
+        let general = matches!(self.section, Section::General(_));
+        let part = |part: GeneralPart, label: &str, cx: &mut Context<Self>| {
+            let section = Section::General(part);
+            let on = self.section == section;
+            item(format!("general-{}", part.index()), section, label.into(), true, on, cx)
         };
         div()
             .id("settings-sections")
@@ -356,14 +350,29 @@ impl SettingsView {
             .flex_col()
             .gap(px(2.))
             .px(px(8.))
-            .pb(px(12.))
+            .py(px(12.))
             .border_r_1()
             .border_color(rgb(theme::BORDER))
-            .child(heading("General"))
-            .child(item(Section::General(GeneralPart::Configuration), "Configuration".into(), cx))
-            .child(item(Section::General(GeneralPart::Panels), "Panels".into(), cx))
-            .child(heading("Tools"))
-            .children(tools.iter().map(|t| item(Section::Tool(t.id.clone()), t.name.clone(), cx)))
+            .child(
+                item("general".into(), Section::General(GeneralPart::Configuration), "General".into(), false, false, cx)
+                    .when(general, |el| el.text_color(rgb(theme::FOREGROUND))),
+            )
+            .child(part(GeneralPart::Configuration, "Configuration", cx))
+            .child(part(GeneralPart::Panels, "Panels", cx))
+            .child(
+                div()
+                    .px(px(8.))
+                    .pt(px(12.))
+                    .pb(px(4.))
+                    .text_size(px(13.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child("Tools"),
+            )
+            .children(tools.iter().map(|t| {
+                let section = Section::Tool(t.id.clone());
+                let on = self.section == section;
+                item(format!("tool-{}", t.id), section, t.name.clone(), false, on, cx)
+            }))
     }
 
     fn configuration(&self) -> impl IntoElement {
