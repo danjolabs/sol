@@ -6,7 +6,7 @@ use std::{collections::HashMap, rc::Rc};
 
 use gpui_kit::{
     AnyElement, AnyView, App, ClickEvent, Context, FocusHandle, FontWeight, KeyDownEvent, Modifiers,
-    ModifiersChangedEvent, Subscription, InteractiveElement as _, IntoElement, ParentElement as _,
+    ModifiersChangedEvent, ScrollHandle, Subscription, InteractiveElement as _, IntoElement, ParentElement as _,
     Render, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _,
     px, rgb, rgba,
 };
@@ -29,10 +29,23 @@ const MAP_SPACING: f32 = 8.;
 
 #[derive(Clone, PartialEq, Eq)]
 enum Section {
-    General,
-    Panels,
+    /// The General page, scrolled to one of its parts.
+    General(GeneralPart),
     /// A tool's page, by id.
     Tool(String),
+}
+
+/// The General page's parts, in the order they appear.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum GeneralPart {
+    Configuration,
+    Panels,
+}
+
+impl GeneralPart {
+    fn index(self) -> usize {
+        self as usize
+    }
 }
 
 /// Whose hotkey a recorder sets.
@@ -56,6 +69,8 @@ pub struct SettingsView {
     blur: Option<Subscription>,
     /// The tools' own settings rows, by tool id.
     own_settings: HashMap<String, AnyView>,
+    /// The page's scroll position.
+    scroll: ScrollHandle,
 }
 
 impl SettingsView {
@@ -80,13 +95,14 @@ impl SettingsView {
         .detach();
         Self {
             state,
-            section: Section::General,
+            section: Section::General(GeneralPart::Configuration),
             panel: Place::Left,
             recording: None,
             held: Modifiers::default(),
             recorder: cx.focus_handle(),
             blur: None,
             own_settings,
+            scroll: ScrollHandle::new(),
         }
     }
 
@@ -258,14 +274,15 @@ impl Render for SettingsView {
         if let Section::Tool(id) = &self.section
             && !tools.iter().any(|t| &t.id == id)
         {
-            self.section = Section::General;
+            self.section = Section::General(GeneralPart::Configuration);
         }
-        let page = match self.section.clone() {
-            Section::General => self.general().into_any_element(),
-            Section::Panels => self.panels_section(cx).into_any_element(),
+        // General's parts are direct children of the scrolling page, so the
+        // list can scroll to each by index.
+        let parts = match self.section.clone() {
+            Section::General(_) => vec![self.configuration().into_any_element(), self.panels(cx).into_any_element()],
             Section::Tool(id) => match tools.iter().find(|t| t.id == id) {
-                Some(tool) => self.tool_section(tool, cx).into_any_element(),
-                None => div().into_any_element(),
+                Some(tool) => vec![self.tool_section(tool, cx).into_any_element()],
+                None => Vec::new(),
             },
         };
         div()
@@ -279,9 +296,13 @@ impl Render for SettingsView {
                     .min_w_0()
                     .h_full()
                     .overflow_y_scroll()
+                    .track_scroll(&self.scroll)
                     .px(px(32.))
                     .py(px(24.))
-                    .child(page),
+                    .flex()
+                    .flex_col()
+                    .gap(px(40.))
+                    .children(parts),
             )
     }
 }
@@ -291,13 +312,13 @@ impl SettingsView {
         let item = |section: Section, label: String, cx: &mut Context<Self>| {
             let on = self.section == section;
             let id = match &section {
-                Section::General => "section-general".to_string(),
-                Section::Panels => "section-panels".to_string(),
+                Section::General(part) => format!("section-general-{}", part.index()),
                 Section::Tool(id) => format!("section-tool-{id}"),
             };
             div()
                 .id(SharedString::from(id))
-                .px(px(8.))
+                .pl(px(20.))
+                .pr(px(8.))
                 .py(px(5.))
                 .rounded(px(5.))
                 .text_size(px(13.))
@@ -307,9 +328,22 @@ impl SettingsView {
                 .hover(|s| s.bg(rgba(theme::HOVER)).text_color(rgb(theme::FOREGROUND)))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.stop_recording(cx);
+                    match &section {
+                        Section::General(part) => this.scroll.scroll_to_top_of_item(part.index()),
+                        Section::Tool(_) => this.scroll.set_offset(Default::default()),
+                    }
                     this.section = section.clone();
                     cx.notify();
                 }))
+                .child(label)
+        };
+        let heading = |label: &'static str| {
+            div()
+                .px(px(8.))
+                .pt(px(12.))
+                .pb(px(4.))
+                .text_size(px(13.))
+                .font_weight(FontWeight::SEMIBOLD)
                 .child(label)
         };
         div()
@@ -322,25 +356,17 @@ impl SettingsView {
             .flex_col()
             .gap(px(2.))
             .px(px(8.))
-            .py(px(12.))
+            .pb(px(12.))
             .border_r_1()
             .border_color(rgb(theme::BORDER))
-            .child(item(Section::General, "General".into(), cx))
-            .child(item(Section::Panels, "Panels".into(), cx))
-            .child(
-                div()
-                    .px(px(8.))
-                    .pt(px(12.))
-                    .pb(px(4.))
-                    .text_size(px(11.))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(rgb(theme::MUTED))
-                    .child("TOOLS"),
-            )
+            .child(heading("General"))
+            .child(item(Section::General(GeneralPart::Configuration), "Configuration".into(), cx))
+            .child(item(Section::General(GeneralPart::Panels), "Panels".into(), cx))
+            .child(heading("Tools"))
             .children(tools.iter().map(|t| item(Section::Tool(t.id.clone()), t.name.clone(), cx)))
     }
 
-    fn general(&self) -> impl IntoElement {
+    fn configuration(&self) -> impl IntoElement {
         let state = &self.state;
         let hidden = self.state.borrow().hide_from_capture;
         let capture = setting_row(
@@ -368,7 +394,7 @@ impl SettingsView {
             false,
         );
         section(
-            "General",
+            "Configuration",
             "Applies to all of Sol.",
             None,
             vec![
@@ -378,7 +404,7 @@ impl SettingsView {
         )
     }
 
-    fn panels_section(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    fn panels(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let panels = self.state.borrow().panels.clone();
         let panel = &panels[self.panel.index()];
         section(
