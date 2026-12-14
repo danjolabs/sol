@@ -7,7 +7,10 @@ use gpui_kit::{
     prelude::FluentBuilder as _, px, rgb, rgba,
 };
 
-use super::{Shared, settings::SettingsView, theme};
+mod settings;
+
+use super::{Shared, theme};
+use settings::SettingsView;
 use crate::tools::Tool;
 
 struct PageEntry {
