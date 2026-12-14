@@ -158,7 +158,8 @@ impl SettingsView {
         };
         let recording = self.recording.as_ref() == Some(&target);
         let text = if recording {
-            format!("Press a chord… {}", held_label(&self.held))
+            let held = held_label(&self.held);
+            if held.is_empty() { "Press a chord…".into() } else { held }
         } else {
             chord.unwrap_or_else(|| "None".into())
         };
