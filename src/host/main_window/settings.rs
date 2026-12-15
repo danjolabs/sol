@@ -20,6 +20,8 @@ use crate::{
     },
 };
 
+const VERSION: &str = env!("SOL_VERSION");
+
 /// The panels column, and the map in it (16:9).
 const PANELS_WIDTH: f32 = 470.;
 const MAP_HEIGHT: f32 = PANELS_WIDTH * 9. / 16.;
@@ -524,6 +526,16 @@ impl SettingsView {
             button("quit", "Quit", true, send(state, Command::Quit)),
             false,
         );
+        let version = setting_row(
+            "Version",
+            None,
+            div()
+                .text_size(px(13.))
+                .text_color(rgb(theme::MUTED))
+                .child(SharedString::new_static(VERSION))
+                .into_any_element(),
+            false,
+        );
         section(
             "Configuration",
             "Applies to all of Sol.",
@@ -531,6 +543,7 @@ impl SettingsView {
             vec![
                 group(None, None, vec![capture]).into_any_element(),
                 group(None, None, vec![file, restart, quit]).into_any_element(),
+                group(None, None, vec![version]).into_any_element(),
             ],
         )
     }

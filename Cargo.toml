@@ -1,6 +1,6 @@
 [package]
 name = "sol"
-version = "0.1.0"
+version = "0.0.1"
 edition = "2024"
 publish = false
 default-run = "sol"
@@ -34,3 +34,6 @@ windows-sys = { version = "0.61", features = [
     "Win32_UI_Shell",
     "Win32_UI_WindowsAndMessaging",
 ] }
+
+[build-dependencies]
+winresource = "0.1"
