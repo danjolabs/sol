@@ -7,6 +7,10 @@
 //! - `sol sol://<command>`: the same, starting Sol first if it isn't running.
 //! - `sol --unregister-scheme`: remove the `sol://` URL handler.
 
+// A release build starts from shortcuts without a console window; debug builds
+// keep theirs so a terminal shows the log and waits for `--sol` replies.
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
 mod host;
 mod platform;
 mod revision;
@@ -19,6 +23,9 @@ use host::control_client;
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    if !args.is_empty() {
+        attach_parent_console();
+    }
     match args.first().map(String::as_str) {
         Some("--unregister-scheme") => {
             match host::unregister_scheme() {
@@ -76,4 +83,15 @@ fn main() {
 
         host::start(state, tools, startup_command, cx);
     });
+}
+
+/// Lets a release build print its replies to the terminal it was run from.
+/// The terminal doesn't wait for a GUI exe, so the reply may land after its
+/// prompt; piping the output (`sol --sol state | Out-String`) waits for it.
+fn attach_parent_console() {
+    #[cfg(all(windows, not(debug_assertions)))]
+    unsafe {
+        use windows_sys::Win32::System::Console::{ATTACH_PARENT_PROCESS, AttachConsole};
+        AttachConsole(ATTACH_PARENT_PROCESS);
+    }
 }
