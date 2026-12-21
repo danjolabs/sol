@@ -14,6 +14,7 @@ mod files;
 mod main_window;
 mod panel;
 mod tool_window;
+mod update;
 
 use std::{
     cell::{Cell, RefCell},
@@ -46,6 +47,7 @@ use files::{
 };
 use panel::PanelRoot;
 use tool_window::ToolRoot;
+use update::UpdateStatus;
 
 /// A panel's size and margin limits, and its default size (logical px).
 #[derive(Clone, Copy)]
@@ -483,6 +485,10 @@ pub enum Command {
     PauseHotkeys(bool),
     /// Starts a new Sol once this one has quit.
     Restart,
+    /// Looks for a newer release.
+    CheckForUpdate,
+    /// Downloads and starts the newer release's installer, then quits.
+    InstallUpdate,
     /// Opens the folder that holds `settings.json` in Explorer.
     OpenDataFolder,
     /// Shows a tool: its panel with it active, or its window.
@@ -501,6 +507,7 @@ pub struct SolState {
     pub tools: Vec<ToolInfo>,
     pub panels: [Panel; 4],
     pub hide_from_capture: bool,
+    pub update: UpdateStatus,
     /// The `normal` tools' windows, by tool id: as `state.json` had them, then
     /// as they are once shown.
     pub windows: BTreeMap<String, WindowState>,
@@ -549,6 +556,7 @@ impl SolState {
             tools: tools.iter().map(ToolInfo::built_in).collect(),
             panels: Place::ALL.map(Panel::new),
             hide_from_capture: true,
+            update: UpdateStatus::default(),
             windows,
             own_settings: BTreeMap::new(),
             page_request: (0, String::new()),
@@ -1048,6 +1056,7 @@ fn finish_start(
     spawn_tray_loop(host.clone(), tray, cx);
     spawn_sync(host.clone(), cx);
     spawn_fade_loop(host.clone(), cx);
+    spawn_update_checks(host.clone(), cx);
 
     match control::serve() {
         Ok(inbox) => {
@@ -1738,12 +1747,85 @@ impl Host {
                 }
                 self.handle(Command::Quit, cx);
             }
+            Command::CheckForUpdate => self.check_for_update(cx),
+            Command::InstallUpdate => self.install_update(cx),
             Command::Quit => {
                 self.sync_tools(cx);
                 win::remove_tray();
                 cx.quit();
             }
         }
+    }
+
+    fn check_for_update(&self, cx: &mut App) {
+        {
+            let mut s = self.state.borrow_mut();
+            if matches!(
+                s.update,
+                UpdateStatus::Checking | UpdateStatus::Installing(_)
+            ) {
+                return;
+            }
+            s.update = UpdateStatus::Checking;
+            s.revision.bump();
+        }
+        let state = self.state.clone();
+        cx.spawn(async move |cx: &mut AsyncApp| {
+            let checked = cx
+                .background_executor()
+                .spawn(async { update::check() })
+                .await;
+            let mut s = state.borrow_mut();
+            s.update = match checked {
+                Ok(Some(release)) => UpdateStatus::Available(release),
+                Ok(None) => UpdateStatus::UpToDate,
+                Err(error) => {
+                    s.log(format!("update check failed: {error}"));
+                    UpdateStatus::Failed(error)
+                }
+            };
+            win::set_tray_update(match &s.update {
+                UpdateStatus::Available(release) => Some(release.version.clone()),
+                _ => None,
+            });
+            s.revision.bump();
+        })
+        .detach();
+    }
+
+    fn install_update(&self, cx: &mut App) {
+        let release = {
+            let mut s = self.state.borrow_mut();
+            let UpdateStatus::Available(release) = &s.update else {
+                return;
+            };
+            let release = release.clone();
+            s.update = UpdateStatus::Installing(release.version.clone());
+            s.revision.bump();
+            release
+        };
+        let state = self.state.clone();
+        cx.spawn(async move |cx: &mut AsyncApp| {
+            let installed = cx
+                .background_executor()
+                .spawn({
+                    let release = release.clone();
+                    async move { update::install(&release) }
+                })
+                .await;
+            let mut s = state.borrow_mut();
+            match installed {
+                // The installer replaces this exe, which it can't while Sol runs.
+                Ok(()) => s.push(Command::Quit),
+                Err(error) => {
+                    s.log(format!("update to {} failed: {error}", release.version));
+                    s.update = UpdateStatus::Failed(error);
+                    win::set_tray_update(None);
+                    s.revision.bump();
+                }
+            }
+        })
+        .detach();
     }
 
     /// Moves a tool to another panel: unloads it from its window and loads
@@ -2097,6 +2179,7 @@ fn spawn_tray_loop(host: Rc<Host>, tray: Arc<Tray>, cx: &mut App) {
                 let command = match action {
                     TrayAction::Open => Command::ShowMain(None),
                     TrayAction::Settings => Command::ShowMain(Some("settings".into())),
+                    TrayAction::Update => Command::InstallUpdate,
                     TrayAction::Quit => Command::Quit,
                 };
                 cx.update(|cx| host.handle(command, cx));
@@ -2162,6 +2245,29 @@ fn spawn_fade_loop(host: Rc<Host>, cx: &mut App) {
                     .await;
             } else {
                 seen = signal.changed(seen).await;
+            }
+        }
+    })
+    .detach();
+}
+
+/// Release builds look for a newer release soon after starting, then every
+/// few hours; debug builds only when asked, since they are rarely behind one.
+fn spawn_update_checks(host: Rc<Host>, cx: &mut App) {
+    if cfg!(debug_assertions) {
+        return;
+    }
+    cx.spawn(async move |cx: &mut AsyncApp| {
+        let mut wait = Duration::from_secs(30);
+        loop {
+            cx.background_executor().timer(wait).await;
+            wait = Duration::from_secs(6 * 60 * 60);
+            let found = matches!(
+                host.state.borrow().update,
+                UpdateStatus::Available(_) | UpdateStatus::Installing(_)
+            );
+            if !found {
+                cx.update(|cx| host.handle(Command::CheckForUpdate, cx));
             }
         }
     })

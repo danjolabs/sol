@@ -11,7 +11,10 @@ use gpui_kit::{
     Styled as _, Subscription, Window, div, prelude::FluentBuilder as _, px, rgb, rgba,
 };
 
-use crate::host::{Command, Panel, Place, Shared, ToolInfo, WindowType, settings_path};
+use crate::host::{
+    Command, Panel, Place, Shared, ToolInfo, WindowType, settings_path,
+    update::{CURRENT, UpdateStatus},
+};
 use crate::{
     platform::win::Chord,
     ui::{
@@ -19,8 +22,6 @@ use crate::{
         stepper, theme, toggle,
     },
 };
-
-const VERSION: &str = env!("SOL_VERSION");
 
 /// The panels column, and the map in it (16:9).
 const PANELS_WIDTH: f32 = 470.;
@@ -532,10 +533,11 @@ impl SettingsView {
             div()
                 .text_size(px(13.))
                 .text_color(rgb(theme::MUTED))
-                .child(SharedString::new_static(VERSION))
+                .child(SharedString::new_static(CURRENT))
                 .into_any_element(),
             false,
         );
+        let update = update_row(state);
         section(
             "Configuration",
             "Applies to all of Sol.",
@@ -543,7 +545,7 @@ impl SettingsView {
             vec![
                 group(None, None, vec![capture]).into_any_element(),
                 group(None, None, vec![file, restart, quit]).into_any_element(),
-                group(None, None, vec![version]).into_any_element(),
+                group(None, None, vec![version, update]).into_any_element(),
             ],
         )
     }
@@ -821,6 +823,45 @@ fn tool_rows(state: &Shared, t: &ToolInfo, hotkey_row: AnyElement) -> Vec<AnyEle
         ),
         hotkey_row,
     ]
+}
+
+/// The latest release, and a button to look for it or install it.
+fn update_row(state: &Shared) -> AnyElement {
+    let status = state.borrow().update.clone();
+    let check = || {
+        button(
+            "check-update",
+            "Check now",
+            false,
+            send(state, Command::CheckForUpdate),
+        )
+    };
+    let (detail, control, warn) = match &status {
+        UpdateStatus::Unchecked => (
+            "From the GitHub releases, through the GitHub CLI (gh).".to_string(),
+            check(),
+            false,
+        ),
+        UpdateStatus::Checking => ("Checking…".to_string(), div().into_any_element(), false),
+        UpdateStatus::UpToDate => ("Sol is up to date.".to_string(), check(), false),
+        UpdateStatus::Available(release) => (
+            format!("{} is out. Sol restarts to install it.", release.version),
+            button(
+                "install-update",
+                "Update",
+                false,
+                send(state, Command::InstallUpdate),
+            ),
+            false,
+        ),
+        UpdateStatus::Installing(version) => (
+            format!("Downloading {version}; Sol restarts when it is installed."),
+            div().into_any_element(),
+            false,
+        ),
+        UpdateStatus::Failed(error) => (error.clone(), check(), true),
+    };
+    setting_row("Updates", Some(&detail), control, warn)
 }
 
 /// Says a tool's window type changes on restart, with a button for it.

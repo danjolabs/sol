@@ -43,6 +43,8 @@ pub enum TrayAction {
     /// Left click, or "Open Sol".
     Open,
     Settings,
+    /// "Update to x.y.z", shown while a newer release is out.
+    Update,
     Quit,
 }
 
@@ -57,6 +59,12 @@ pub struct Tray {
 static TRAY: OnceLock<Arc<Tray>> = OnceLock::new();
 /// The hidden window that owns the tray icon.
 static TRAY_HWND: AtomicIsize = AtomicIsize::new(0);
+/// The newer release's version, offered in the tray menu.
+static TRAY_UPDATE: Mutex<Option<String>> = Mutex::new(None);
+
+pub fn set_tray_update(version: Option<String>) {
+    *TRAY_UPDATE.lock().unwrap() = version;
+}
 
 #[allow(dead_code)]
 fn push_tray(action: TrayAction) {
@@ -292,6 +300,7 @@ mod imp {
     const MENU_OPEN: usize = 1;
     const MENU_SETTINGS: usize = 2;
     const MENU_QUIT: usize = 3;
+    const MENU_UPDATE: usize = 4;
     /// Broadcast when Explorer (and so the taskbar) restarts: the icon must be added again.
     static TASKBAR_CREATED: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 
@@ -334,6 +343,10 @@ mod imp {
             let (open, settings, quit) = (wide("Open Sol"), wide("Settings"), wide("Quit Sol"));
             AppendMenuW(menu, MF_STRING, MENU_OPEN, open.as_ptr());
             AppendMenuW(menu, MF_STRING, MENU_SETTINGS, settings.as_ptr());
+            if let Some(version) = TRAY_UPDATE.lock().unwrap().clone() {
+                let update = wide(&format!("Update to {version}"));
+                AppendMenuW(menu, MF_STRING, MENU_UPDATE, update.as_ptr());
+            }
             AppendMenuW(menu, MF_SEPARATOR, 0, std::ptr::null());
             AppendMenuW(menu, MF_STRING, MENU_QUIT, quit.as_ptr());
             let mut p = POINT { x: 0, y: 0 };
@@ -354,6 +367,7 @@ mod imp {
             match picked as usize {
                 MENU_OPEN => push_tray(TrayAction::Open),
                 MENU_SETTINGS => push_tray(TrayAction::Settings),
+                MENU_UPDATE => push_tray(TrayAction::Update),
                 MENU_QUIT => push_tray(TrayAction::Quit),
                 _ => {}
             }
