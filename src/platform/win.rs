@@ -756,6 +756,48 @@ mod imp {
         }
     }
 
+    /// Fades the window to `alpha` and lets clicks go through it to what is
+    /// below, or (`None`) makes it opaque and clickable again.
+    pub fn set_faded(h: NativeHandle, alpha: Option<u8>) {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{
+            GWL_EXSTYLE, GetWindowLongPtrW, LWA_ALPHA, SetLayeredWindowAttributes,
+            SetWindowLongPtrW, WS_EX_LAYERED, WS_EX_TRANSPARENT,
+        };
+        unsafe {
+            let ex = GetWindowLongPtrW(hwnd(h), GWL_EXSTYLE) as u32;
+            match alpha {
+                Some(alpha) => {
+                    let ex = ex | WS_EX_LAYERED | WS_EX_TRANSPARENT;
+                    SetWindowLongPtrW(hwnd(h), GWL_EXSTYLE, ex as isize);
+                    SetLayeredWindowAttributes(hwnd(h), 0, alpha, LWA_ALPHA);
+                }
+                None => {
+                    let ex = ex & !(WS_EX_LAYERED | WS_EX_TRANSPARENT);
+                    SetWindowLongPtrW(hwnd(h), GWL_EXSTYLE, ex as isize);
+                }
+            }
+        }
+    }
+
+    /// For a faded window: whether clicks go through it. Windows passes the
+    /// pointer through `WS_EX_TRANSPARENT` only on a layered window.
+    pub fn set_click_through(h: NativeHandle, on: bool) {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{
+            GWL_EXSTYLE, GetWindowLongPtrW, SetWindowLongPtrW, WS_EX_TRANSPARENT,
+        };
+        unsafe {
+            let ex = GetWindowLongPtrW(hwnd(h), GWL_EXSTYLE) as u32;
+            let want = if on {
+                ex | WS_EX_TRANSPARENT
+            } else {
+                ex & !WS_EX_TRANSPARENT
+            };
+            if want != ex {
+                SetWindowLongPtrW(hwnd(h), GWL_EXSTYLE, want as isize);
+            }
+        }
+    }
+
     /// The cursor's screen position in physical pixels.
     pub fn cursor_pos() -> Option<(i32, i32)> {
         use windows_sys::Win32::{Foundation::POINT, UI::WindowsAndMessaging::GetCursorPos};
@@ -818,6 +860,8 @@ mod imp {
     }
     pub fn set_rect(_: NativeHandle, _: Rect) {}
     pub fn set_topmost(_: NativeHandle, _: bool) {}
+    pub fn set_faded(_: NativeHandle, _: Option<u8>) {}
+    pub fn set_click_through(_: NativeHandle, _: bool) {}
     pub fn cursor_pos() -> Option<(i32, i32)> {
         None
     }

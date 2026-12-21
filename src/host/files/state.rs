@@ -49,6 +49,9 @@ pub struct PanelState {
     /// The id of the tool it shows.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub active: Option<String>,
+    /// Stays up when it loses the focus.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub pinned: bool,
 }
 
 fn path() -> PathBuf {
@@ -116,6 +119,7 @@ mod tests {
             Place::Left,
             PanelState {
                 active: Some("scratchpad".into()),
+                pinned: true,
             },
         );
         file.tools.insert(
@@ -129,6 +133,7 @@ mod tests {
             back.panels[&Place::Left].active.as_deref(),
             Some("scratchpad")
         );
+        assert!(back.panels[&Place::Left].pinned);
         assert_eq!(back.tools["browser"]["url"], "https://example.com");
     }
 

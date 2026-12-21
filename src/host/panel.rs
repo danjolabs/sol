@@ -1,16 +1,20 @@
 //! A panel window's root view: a header with the tool switcher above the
-//! active tool's view, with resize handles on the edges facing the desktop.
+//! active tool's view and an action bar under it, with resize handles on the
+//! edges facing the desktop.
 
-use std::{collections::HashMap, rc::Rc};
+use std::{cell::Cell, collections::HashMap, rc::Rc};
 
 use gpui_kit::{
-    AnyElement, AppContext as _, Context, CursorStyle, DragMoveEvent, EmptyView, FocusHandle,
-    FontWeight, InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton,
-    ParentElement as _, Render, SharedString, StatefulInteractiveElement as _, Styled as _, Window,
-    div, prelude::FluentBuilder as _, px, rgb,
+    AnyElement, AppContext as _, Bounds, Context, CursorStyle, DragMoveEvent, EmptyView,
+    FocusHandle, FontWeight, InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton,
+    ParentElement as _, Pixels, Render, SharedString, StatefulInteractiveElement as _, Styled as _,
+    Window, canvas, div, prelude::FluentBuilder as _, px, rgb,
 };
 
-use super::{Command, Place, Shared};
+use super::{
+    Command, Place, Shared,
+    tool_window::{action_bar, icon_button, pin_button},
+};
 use crate::{platform::win, tools::ToolView};
 
 /// Grab area of a resize handle, logical px.
@@ -64,6 +68,8 @@ pub struct PanelRoot {
     pub views: HashMap<String, Rc<dyn ToolView>>,
     focus: FocusHandle,
     drag: Option<Drag>,
+    /// Where the focus button was last drawn, logical px in the window.
+    pub focus_button: Rc<Cell<Option<Bounds<Pixels>>>>,
 }
 
 impl PanelRoot {
@@ -74,6 +80,7 @@ impl PanelRoot {
             views: HashMap::new(),
             focus: cx.focus_handle(),
             drag: None,
+            focus_button: Rc::default(),
         }
     }
 
@@ -179,6 +186,23 @@ impl PanelRoot {
         .into_any_element()
     }
 
+    /// Brings a pinned panel back into focus: while it is faded, the one place
+    /// that takes clicks, so it records where it is drawn.
+    fn focus_button(&self, cx: &mut Context<Self>) -> AnyElement {
+        let place = self.place;
+        let drawn = self.focus_button.clone();
+        // Segoe Fluent Icons: TouchPointer.
+        icon_button("focus", "\u{E7C9}", false)
+            .relative()
+            .on_click(cx.listener(move |this, _, _, _| this.push(Command::FocusPanel(place))))
+            .child(
+                canvas(move |bounds, _, _| drawn.set(Some(bounds)), |_, _, _, _| {})
+                    .absolute()
+                    .size_full(),
+            )
+            .into_any_element()
+    }
+
     /// Arms the panel when it becomes the active window (summoned taking focus,
     /// or clicked into), and closes an armed one when it stops being active.
     pub fn activation_changed(&mut self, window: &mut Window, _cx: &mut Context<Self>) {
@@ -189,9 +213,10 @@ impl PanelRoot {
         }
         if window.is_window_active() {
             panel.armed = true;
-        } else if panel.armed {
+        } else if panel.armed && !panel.pinned {
             s.push(Command::Dismiss(self.place));
         }
+        s.panel_signal.bump();
     }
 
     /// Moves the keyboard into the active tool: what its view names.
@@ -220,7 +245,11 @@ impl Render for PanelRoot {
             (None, None) => ("No hotkey".into(), true),
         };
         let flush = panel.flush();
+        let pinned = panel.pinned;
         drop(s);
+        if !pinned {
+            self.focus_button.set(None);
+        }
 
         let body = self.views.get(&active).map(|view| view.view());
         let state = self.state.clone();
@@ -325,6 +354,21 @@ impl Render for PanelRoot {
                         .child("No tool here. Turn one on or move one here in Sol's Settings."),
                 }
             }))
+            .child(action_bar(
+                cfg!(windows)
+                    .then(|| {
+                        let focus = pinned.then(|| self.focus_button(cx));
+                        let state = state.clone();
+                        let pin = pin_button(pinned, move |_, _, _| {
+                            state
+                                .borrow_mut()
+                                .push(Command::SetPanelPinned(place, !pinned))
+                        });
+                        focus.into_iter().chain([pin])
+                    })
+                    .into_iter()
+                    .flatten(),
+            ))
             .children(handles)
     }
 }

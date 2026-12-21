@@ -296,8 +296,14 @@ pub struct Panel {
     pub shown: bool,
     pub hwnd: Option<NativeHandle>,
     pub previous: Option<Previous>,
-    /// Has been the active window since it was summoned, so losing that closes it.
+    /// Has been the active window since it was summoned, so losing that closes
+    /// it unless `pinned`.
     pub armed: bool,
+    /// Stays up when another window takes the focus.
+    pub pinned: bool,
+    /// Pinned, shown and not focused: see-through, and clickable only on its
+    /// focus button.
+    pub faded: bool,
     /// The chord from settings, if any (otherwise `Place::default_hotkeys`).
     pub hotkey_setting: Option<String>,
     /// The chord actually registered.
@@ -322,6 +328,8 @@ impl Panel {
             hwnd: None,
             previous: None,
             armed: false,
+            pinned: false,
+            faded: false,
             hotkey_setting: None,
             hotkey: None,
             hotkey_error: None,
@@ -415,6 +423,7 @@ impl Panel {
             "height": self.height,
             "margin_x": self.margin_x,
             "margin_y": self.margin_y,
+            "pinned": self.pinned,
         })
     }
 }
@@ -447,6 +456,10 @@ pub enum Command {
     SetToolFocus(String, bool),
     /// Keeps a `normal` tool's window above other windows, or lets it go.
     SetToolPinned(String, bool),
+    /// Keeps a panel up when it loses the focus, or lets it close then.
+    SetPanelPinned(Place, bool),
+    /// Gives a shown panel the focus, and its active tool the keyboard.
+    FocusPanel(Place),
     /// The window type a tool gets from the next start.
     SetToolWindowType(String, WindowType),
     /// A panel's chord; none: Sol's defaults for its place.
@@ -489,6 +502,9 @@ pub struct SolState {
     pub revision: Arc<Revision>,
     /// Bumped when a command is queued.
     command_signal: Arc<Revision>,
+    /// Bumped when a panel may have to fade or stop fading: it shows, its pin
+    /// changes, or it gains or loses the focus.
+    pub panel_signal: Arc<Revision>,
 }
 
 pub type Shared = Rc<RefCell<SolState>>;
@@ -527,6 +543,7 @@ impl SolState {
             commands: VecDeque::new(),
             revision: Arc::default(),
             command_signal: Arc::default(),
+            panel_signal: Arc::default(),
         };
         state.load_settings();
         let schemas: Vec<(&str, &Value)> = tools
@@ -550,13 +567,13 @@ impl SolState {
             tool.pinned = state.windows.get(&tool.id).is_some_and(|w| w.pinned);
         }
         for panel in &mut state.panels {
-            if let Some(active) = saved
-                .panels
-                .get(&panel.place)
-                .and_then(|p| p.active.clone())
-            {
+            let Some(saved) = saved.panels.get(&panel.place) else {
+                continue;
+            };
+            if let Some(active) = saved.active.clone() {
                 panel.active = active;
             }
+            panel.pinned = saved.pinned;
         }
         Rc::new(RefCell::new(state))
     }
@@ -1014,6 +1031,7 @@ fn finish_start(
     spawn_settings_loops(host.clone(), cx);
     spawn_tray_loop(host.clone(), tray, cx);
     spawn_sync(host.clone(), cx);
+    spawn_fade_loop(host.clone(), cx);
 
     match control::serve() {
         Ok(inbox) => {
@@ -1209,11 +1227,12 @@ impl Host {
         let mut file = StateFile::default();
         let s = self.state.borrow();
         for p in &s.panels {
-            if !p.active.is_empty() {
+            if !p.active.is_empty() || p.pinned {
                 file.panels.insert(
                     p.place,
                     PanelState {
-                        active: Some(p.active.clone()),
+                        active: (!p.active.is_empty()).then(|| p.active.clone()),
+                        pinned: p.pinned,
                     },
                 );
             }
@@ -1414,7 +1433,9 @@ impl Host {
     fn handle(&self, command: Command, cx: &mut App) {
         match command {
             Command::Toggle(place) => {
-                if self.state.borrow().panel(place).shown {
+                if self.refocuses(place) {
+                    self.handle(Command::FocusPanel(place), cx);
+                } else if self.state.borrow().panel(place).shown {
                     self.dismiss(place, cx);
                 } else {
                     self.summon(place, cx);
@@ -1530,6 +1551,27 @@ impl Host {
                     tw.root.update(cx, |_, cx| cx.notify());
                 }
                 self.save_state(cx);
+            }
+            Command::SetPanelPinned(place, on) => {
+                {
+                    let mut s = self.state.borrow_mut();
+                    s.panel_mut(place).pinned = on;
+                    s.revision.bump();
+                    s.panel_signal.bump();
+                }
+                self.panel(place).root.update(cx, |_, cx| cx.notify());
+                self.save_state(cx);
+            }
+            Command::FocusPanel(place) => {
+                let Some(hwnd) = self.state.borrow().panel(place).hwnd else {
+                    return;
+                };
+                win::bring_to_front(hwnd);
+                let panel = self.panel(place);
+                let root = panel.root.clone();
+                let _ = panel.window.update(cx, |_, window, cx| {
+                    root.update(cx, |root, cx| root.focus_active(window, cx));
+                });
             }
             Command::SetToolFocus(id, on) => {
                 let mut s = self.state.borrow_mut();
@@ -1744,14 +1786,28 @@ impl Host {
         }
     }
 
+    /// A pinned panel that lost the focus comes back to it on its hotkey,
+    /// instead of hiding, when its active tool takes the keyboard.
+    fn refocuses(&self, place: Place) -> bool {
+        let s = self.state.borrow();
+        let p = s.panel(place);
+        p.shown && p.pinned && p.hwnd != win::foreground() && s.active_takes_focus(place)
+    }
+
     fn toggle_tool(&self, id: &str, cx: &mut App) {
         let Some(info) = self.state.borrow().tool(id).cloned() else {
             return;
         };
         let showing = match info.window_type {
             WindowType::Popup => {
+                let refocuses = self.refocuses(info.place);
                 let s = self.state.borrow();
                 let panel = s.panel(info.place);
+                if panel.shown && panel.active == id && refocuses {
+                    drop(s);
+                    self.handle(Command::FocusPanel(info.place), cx);
+                    return;
+                }
                 panel.shown && panel.active == id
             }
             // A window that took focus and lost it comes back to the front instead.
@@ -1850,10 +1906,40 @@ impl Host {
             p.armed = false;
             p.apply_dock();
             s.revision.bump();
+            s.panel_signal.bump();
         }
         win::show(hwnd, takes_focus);
         self.focus_active(place, cx);
         self.redraw(place, cx);
+    }
+
+    /// Fades the panels that are pinned, shown and not focused, and brings back
+    /// the others; returns whether any is faded.
+    fn update_fades(&self, cx: &mut App) -> bool {
+        let foreground = win::foreground();
+        let mut any = false;
+        for place in Place::ALL {
+            let (hwnd, fade, faded) = {
+                let s = self.state.borrow();
+                let p = s.panel(place);
+                let Some(hwnd) = p.hwnd else { continue };
+                (
+                    hwnd,
+                    p.shown && p.pinned && foreground != Some(hwnd),
+                    p.faded,
+                )
+            };
+            if fade != faded {
+                win::set_faded(hwnd, fade.then_some(FADED_ALPHA));
+                self.state.borrow_mut().panel_mut(place).faded = fade;
+            }
+            if fade {
+                any = true;
+                let button = self.panel(place).root.read(cx).focus_button.get();
+                win::set_click_through(hwnd, !pointer_over(hwnd, button));
+            }
+        }
+        any
     }
 
     /// Gives a panel's active tool the keyboard (what its view names), if it takes it.
@@ -1974,6 +2060,27 @@ fn spawn_tray_loop(host: Rc<Host>, tray: Arc<Tray>, cx: &mut App) {
     .detach();
 }
 
+/// A faded panel's opacity, out of 255.
+const FADED_ALPHA: u8 = 153;
+
+/// Whether the pointer is over `bounds`, logical px in `hwnd`'s client area,
+/// which for a borderless panel is the whole window.
+fn pointer_over(hwnd: NativeHandle, bounds: Option<Bounds<gpui_kit::Pixels>>) -> bool {
+    let (Some(bounds), Some((x, y)), Some(r), Some((_, scale))) = (
+        bounds,
+        win::cursor_pos(),
+        win::rect(hwnd),
+        win::work_area(hwnd),
+    ) else {
+        return false;
+    };
+    let at = point(
+        px((x - r.left) as f32 / scale),
+        px((y - r.top) as f32 / scale),
+    );
+    bounds.contains(&at)
+}
+
 /// Runs queued commands on the main thread (views queue them while they
 /// render or handle a click, when the host can't be updated).
 fn spawn_command_loop(host: Rc<Host>, cx: &mut App) {
@@ -1987,6 +2094,26 @@ fn spawn_command_loop(host: Rc<Host>, cx: &mut App) {
                 cx.update(|cx| host.handle(command, cx));
             }
             seen = signal.changed(seen).await;
+        }
+    })
+    .detach();
+}
+
+/// While a panel is faded, follows the pointer so that only the panel's focus
+/// button takes clicks: Windows hit-tests a window as a whole, so the window
+/// is click-through except while the pointer is over the button.
+fn spawn_fade_loop(host: Rc<Host>, cx: &mut App) {
+    cx.spawn(async move |cx: &mut AsyncApp| {
+        let signal = host.state.borrow().panel_signal.clone();
+        let mut seen = signal.get();
+        loop {
+            if cx.update(|cx| host.update_fades(cx)) {
+                cx.background_executor()
+                    .timer(Duration::from_millis(30))
+                    .await;
+            } else {
+                seen = signal.changed(seen).await;
+            }
         }
     })
     .detach();

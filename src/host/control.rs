@@ -95,6 +95,8 @@ fn parse(host: &Host, path: &str) -> Result<Vec<Command>, String> {
                 other => return Err(format!("unknown panel action `{other}`")),
             }
         }
+        ["panel", which, "pin", "on"] => vec![Command::SetPanelPinned(place(which)?, true)],
+        ["panel", which, "pin", "off"] => vec![Command::SetPanelPinned(place(which)?, false)],
         ["tool", id, rest @ ..] => {
             let tool = s.tool(id).ok_or_else(|| format!("unknown tool `{id}`"))?;
             let ready = tool.enabled && tool.loaded;

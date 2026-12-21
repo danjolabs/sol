@@ -4,10 +4,10 @@
 use std::rc::Rc;
 
 use gpui_kit::{
-    App, Bounds, Context, DisplayId, FocusHandle, InteractiveElement as _, IntoElement,
-    ParentElement as _, Pixels, Point, Render, SharedString, StatefulInteractiveElement as _,
-    Styled as _, TitlebarOptions, Window, WindowBounds, WindowOptions, div, point,
-    prelude::FluentBuilder as _, px, rgb, rgba, size,
+    AnyElement, App, Bounds, ClickEvent, Context, DisplayId, Div, FocusHandle,
+    InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Point, Render, SharedString,
+    Stateful, StatefulInteractiveElement as _, Styled as _, TitlebarOptions, Window, WindowBounds,
+    WindowOptions, div, point, prelude::FluentBuilder as _, px, rgb, rgba, size,
 };
 
 use super::{
@@ -41,41 +41,13 @@ impl ToolRoot {
         let pinned = self.state.borrow().tool(&self.id).is_some_and(|t| t.pinned);
         let state = self.state.clone();
         let id = self.id.clone();
-        let pin = div()
-            .id("pin")
-            .w(px(28.))
-            .h_full()
-            .flex()
-            .items_center()
-            .justify_center()
-            // Segoe Fluent Icons: Unpin while pinned, Pin otherwise.
-            .font_family("Segoe Fluent Icons")
-            .text_size(px(12.))
-            .text_color(rgb(if pinned {
-                theme::FOREGROUND
-            } else {
-                theme::MUTED
-            }))
-            .hover(|style| {
-                style
-                    .bg(rgba(theme::HOVER))
-                    .text_color(rgb(theme::FOREGROUND))
-            })
-            .on_click(move |_, _, _| {
+        action_bar(cfg!(windows).then(|| {
+            pin_button(pinned, move |_, _, _| {
                 state
                     .borrow_mut()
                     .push(Command::SetToolPinned(id.clone(), !pinned))
             })
-            .child(if pinned { "\u{E77A}" } else { "\u{E718}" });
-        div()
-            .h(px(24.))
-            .flex_none()
-            .flex()
-            .justify_end()
-            .bg(rgb(theme::CHROME))
-            .border_t_1()
-            .border_color(rgb(theme::BORDER))
-            .when(cfg!(windows), |el| el.child(pin))
+        }))
     }
 
     pub fn focus_tool(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -108,6 +80,53 @@ impl Render for ToolRoot {
             }))
             .child(self.bottom_bar())
     }
+}
+
+/// The strip under a tool, in its own window or a panel, with its actions on
+/// the right.
+pub(super) fn action_bar(actions: impl IntoIterator<Item = AnyElement>) -> impl IntoElement {
+    div()
+        .h(px(24.))
+        .flex_none()
+        .flex()
+        .justify_end()
+        .bg(rgb(theme::CHROME))
+        .border_t_1()
+        .border_color(rgb(theme::BORDER))
+        .children(actions)
+}
+
+/// An action bar button showing a Segoe Fluent Icons glyph; `on` draws it
+/// as a switch that is on.
+pub(super) fn icon_button(id: &'static str, glyph: &'static str, on: bool) -> Stateful<Div> {
+    div()
+        .id(id)
+        .w(px(28.))
+        .h_full()
+        .flex()
+        .items_center()
+        .justify_center()
+        .font_family("Segoe Fluent Icons")
+        .text_size(px(12.))
+        .text_color(rgb(if on { theme::FOREGROUND } else { theme::MUTED }))
+        .hover(|style| {
+            style
+                .bg(rgba(theme::HOVER))
+                .text_color(rgb(theme::FOREGROUND))
+        })
+        .child(glyph)
+}
+
+/// The action bar's pin; `on_click` flips `pinned`.
+pub(super) fn pin_button(
+    pinned: bool,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> AnyElement {
+    // Segoe Fluent Icons: Unpin while pinned, Pin otherwise.
+    let glyph = if pinned { "\u{E77A}" } else { "\u{E718}" };
+    icon_button("pin", glyph, pinned)
+        .on_click(on_click)
+        .into_any_element()
 }
 
 /// Opened hidden; `ToolRoot` draws the title bar. Maximized and fullscreen are
