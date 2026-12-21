@@ -7,8 +7,9 @@ default-run = "sol"
 
 [dependencies]
 # Defaults to the `gpui-pre` engine; GPUI Fast only.
-gpui-kit = { version = "=0.13.0", default-features = false, features = ["gpui-fast"] }
-gpui-webview = { version = "=0.13.0", default-features = false, features = ["gpui-fast"] }
+gpui-kit = { version = "=1.1.0", default-features = false, features = ["gpui-fast"] }
+gpui-webview = { version = "=1.1.0", default-features = false, features = ["gpui-fast"] }
+gpui-fast-platform = { version = "=0.1.24", default-features = false, features = ["windows-manifest-provided-by-host"] }
 wry = "0.57"
 anyhow = "1"
 raw-window-handle = "0.6"
