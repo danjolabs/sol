@@ -6,7 +6,7 @@ use std::{cell::Cell, collections::HashMap, rc::Rc};
 
 use gpui_kit::{
     AnyElement, AppContext as _, Bounds, Context, CursorStyle, DragMoveEvent, EmptyView,
-    FocusHandle, FontWeight, InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton,
+    FocusHandle, InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton,
     ParentElement as _, Pixels, Render, SharedString, StatefulInteractiveElement as _, Styled as _,
     Window, canvas, div, prelude::FluentBuilder as _, px, rgb,
 };
@@ -26,7 +26,6 @@ const BORDER: u32 = 0xe4e4e7;
 const FG: u32 = 0x18181b;
 const MUTED: u32 = 0x71717a;
 const SELECTED: u32 = 0xe4e4e7;
-const ERROR: u32 = 0xdc2626;
 
 /// A panel edge that can be dragged.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -239,11 +238,6 @@ impl Render for PanelRoot {
             .map(|p| (p.id.clone(), p.name.clone()))
             .collect();
         let active = panel.active.clone();
-        let (hotkey, hotkey_failed) = match (&panel.hotkey, &panel.hotkey_error) {
-            (Some(chord), _) => (chord.clone(), false),
-            (None, Some(error)) => (format!("No hotkey: {error}"), true),
-            (None, None) => ("No hotkey".into(), true),
-        };
         let flush = panel.flush();
         let pinned = panel.pinned;
         drop(s);
@@ -312,13 +306,6 @@ impl Render for PanelRoot {
                     .bg(rgb(CHROME))
                     .border_b_1()
                     .border_color(rgb(BORDER))
-                    .child(
-                        div()
-                            .px_1()
-                            .text_sm()
-                            .font_weight(FontWeight::BOLD)
-                            .child("Sol"),
-                    )
                     .children(tabs.into_iter().map(|(id, name)| {
                         let on = id == active;
                         let state = state.clone();
@@ -337,11 +324,16 @@ impl Render for PanelRoot {
                             .child(name)
                     }))
                     .child(div().flex_1())
+                    // Segoe Fluent Icons: ChromeClose.
                     .child(
-                        div()
-                            .text_xs()
-                            .text_color(rgb(if hotkey_failed { ERROR } else { MUTED }))
-                            .child(hotkey),
+                        icon_button("close", "\u{E8BB}", false)
+                            .h(px(28.))
+                            .rounded_md()
+                            .on_click(
+                                cx.listener(move |this, _, _, _| {
+                                    this.push(Command::Dismiss(place))
+                                }),
+                            ),
                     ),
             )
             .child(div().flex_1().min_h_0().overflow_hidden().map(|el| {

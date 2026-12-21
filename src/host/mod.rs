@@ -308,7 +308,7 @@ pub struct Panel {
     pub hotkey_setting: Option<String>,
     /// The chord actually registered.
     pub hotkey: Option<String>,
-    /// Why no chord is registered; shown in the panel header and Settings.
+    /// Why no chord is registered; shown in Settings.
     pub hotkey_error: Option<String>,
     /// Why the last change of chord was refused (the chord before it stays).
     pub hotkey_rejected: Option<String>,
