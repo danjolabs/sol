@@ -13,9 +13,6 @@
 
 mod host;
 mod platform;
-mod revision;
-mod tools;
-mod ui;
 
 use gpui_kit::App;
 
@@ -69,7 +66,7 @@ fn main() {
 
     let mut saved = host::StateFile::read();
     let windows = saved.take_windows();
-    let tools = tools::all(&saved.tools);
+    let tools = sol_tools::all(&saved.tools);
     let state = host::SolState::new(&tools, &saved, windows);
 
     gpui_kit::application().run(move |cx: &mut App| {

@@ -1,0 +1,12 @@
+[package]
+name = "sol-tools"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+sol-core = { path = "../sol-core" }
+gpui-kit.workspace = true
+gpui-webview = { version = "=1.1.0", default-features = false, features = ["gpui-fast"] }
+serde_json.workspace = true
+wry = "0.57"

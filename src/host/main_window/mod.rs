@@ -9,9 +9,9 @@ use gpui_kit::{
 
 mod settings;
 
+use sol_core::{Tool, ui::theme};
+
 use super::Shared;
-use crate::tools::Tool;
-use crate::ui::theme;
 use settings::SettingsView;
 
 struct PageEntry {

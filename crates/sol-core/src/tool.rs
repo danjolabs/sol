@@ -1,21 +1,12 @@
-//! Sol's tools. Each hands the host a [`Tool`]; the host places its views and
+//! What a tool hands the host: a [`Tool`]. The host places its views and
 //! doesn't know what is inside.
 
 use std::{rc::Rc, sync::Arc};
 
-use std::collections::BTreeMap;
-
 use gpui_kit::{AnyView, App, Window};
 use serde_json::{Map, Value};
 
-use crate::{
-    host::{Place, WindowType},
-    revision::Revision,
-};
-
-pub mod browser;
-pub mod pomodoro;
-pub mod scratchpad;
+use crate::{Place, Revision, WindowType};
 
 /// A tool's entry in the tool list.
 pub struct Entry {
@@ -96,13 +87,4 @@ pub struct Tool {
     /// Its part of `state.json`, handed back to it at the next start.
     pub state: Option<State>,
     pub settings: Option<OwnSettings>,
-}
-
-/// Every tool, in list order, each with its part of the last `state.json`.
-pub fn all(saved: &BTreeMap<String, Value>) -> Vec<Tool> {
-    vec![
-        scratchpad::tool(),
-        pomodoro::tool(),
-        browser::tool(saved.get("browser")),
-    ]
 }

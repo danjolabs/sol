@@ -15,12 +15,8 @@ use gpui_kit::{
 };
 
 use serde_json::{Map, Value, json};
-
-use super::{Entry, OwnSettings, Page, Tool, ToolView};
-use crate::{
-    host::{Place, WindowType},
-    platform::native,
-    revision::Revision,
+use sol_core::{
+    Entry, OwnSettings, Page, Place, Revision, Tool, ToolView, WindowType, chime,
     ui::{Steps, setting_row, stepper, toggle},
 };
 
@@ -305,7 +301,9 @@ pub fn tool() -> Tool {
             window_type: WindowType::Popup,
         },
         view: Box::new(move |_, cx| {
-            Rc::new(cx.new(|cx| PomodoroView::new(view_timer.clone(), false, cx)))
+            Rc::new(PomodoroHandle(
+                cx.new(|cx| PomodoroView::new(view_timer.clone(), false, cx)),
+            ))
         }),
         page: Some(Page {
             label: "Pomodoro",
@@ -349,7 +347,7 @@ fn spawn_clock(shared: Shared, cx: &mut App) {
             let mut timer = shared.borrow_mut();
             let ended = timer.pomodoro.poll();
             if ended && timer.pomodoro.config.chime {
-                native::chime();
+                chime();
             }
             let secs = timer.pomodoro.remaining().as_secs_f64().ceil() as u64;
             if ended || shown_secs != Some(secs) {
@@ -483,13 +481,16 @@ impl Render for PomodoroView {
     }
 }
 
-impl ToolView for gpui_kit::Entity<PomodoroView> {
+/// The panel view as the host holds it.
+struct PomodoroHandle(gpui_kit::Entity<PomodoroView>);
+
+impl ToolView for PomodoroHandle {
     fn view(&self) -> gpui_kit::AnyView {
-        self.clone().into()
+        self.0.clone().into()
     }
 
     fn focus(&self, window: &mut Window, cx: &mut App) {
-        self.read(cx).focus.clone().focus(window, cx);
+        self.0.read(cx).focus.clone().focus(window, cx);
     }
 }
 

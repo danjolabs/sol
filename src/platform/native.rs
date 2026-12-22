@@ -1,5 +1,5 @@
-//! Native window plumbing: the HWND behind a GPUI window, frame removal,
-//! and the chime. No-ops off Windows.
+//! Native window plumbing: the HWND behind a GPUI window, and frame
+//! removal. No-ops off Windows.
 
 use gpui_kit::Window;
 
@@ -18,12 +18,11 @@ mod imp {
             DWMWCP_DONOTROUND, DwmSetWindowAttribute,
         },
         Graphics::Gdi::ClientToScreen,
-        System::Diagnostics::Debug::MessageBeep,
         UI::WindowsAndMessaging::{
-            GWL_EXSTYLE, GWL_STYLE, GetClientRect, GetWindowLongPtrW, MB_ICONASTERISK,
-            SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOZORDER, SetWindowDisplayAffinity,
-            SetWindowLongPtrW, SetWindowPos, WDA_EXCLUDEFROMCAPTURE, WDA_NONE, WS_BORDER,
-            WS_CAPTION, WS_DLGFRAME, WS_EX_WINDOWEDGE, WS_POPUP, WS_THICKFRAME,
+            GWL_EXSTYLE, GWL_STYLE, GetClientRect, GetWindowLongPtrW, SWP_FRAMECHANGED,
+            SWP_NOACTIVATE, SWP_NOZORDER, SetWindowDisplayAffinity, SetWindowLongPtrW,
+            SetWindowPos, WDA_EXCLUDEFROMCAPTURE, WDA_NONE, WS_BORDER, WS_CAPTION, WS_DLGFRAME,
+            WS_EX_WINDOWEDGE, WS_POPUP, WS_THICKFRAME,
         },
     };
 
@@ -92,12 +91,6 @@ mod imp {
         };
         unsafe { SetWindowDisplayAffinity(hwnd(own), affinity) != 0 }
     }
-
-    pub fn chime() {
-        unsafe {
-            MessageBeep(MB_ICONASTERISK);
-        }
-    }
 }
 
 #[cfg(not(windows))]
@@ -120,10 +113,9 @@ mod imp {
     pub fn set_hidden_from_capture(_: NativeHandle, _: bool) -> bool {
         false
     }
-    pub fn chime() {}
 }
 
 pub fn native_handle(window: &Window) -> Option<NativeHandle> {
     imp::native_handle(window)
 }
-pub use imp::{chime, make_borderless, set_hidden_from_capture};
+pub use imp::{make_borderless, set_hidden_from_capture};

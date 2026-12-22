@@ -27,18 +27,15 @@ use std::{
 
 use gpui_kit::{
     AnyWindowHandle, App, AppContext as _, AsyncApp, Bounds, Entity, Task, TitlebarOptions,
-    WindowBackgroundAppearance, WindowBounds, WindowKind, WindowOptions, point, px, size,
+    WindowBackgroundAppearance, WindowBounds, WindowOptions, point, px, size,
 };
 use serde_json::{Value, json};
+use sol_core::{Place, Revision, Tool, WindowType, data_dir};
 
-use crate::{
-    platform::{
-        native::{self, NativeHandle},
-        startup,
-        win::{self, Chord, Hotkey, Tray, TrayAction},
-    },
-    revision::Revision,
-    tools::Tool,
+use crate::platform::{
+    native::{self, NativeHandle},
+    startup,
+    win::{self, Chord, Hotkey, Tray, TrayAction},
 };
 pub use control::unregister_scheme;
 pub use files::state::{StateFile, WindowState};
@@ -85,135 +82,22 @@ const CENTER_LIMITS: Limits = Limits {
     margin_y: 16.,
 };
 
-#[derive(
-    Clone,
-    Copy,
-    Debug,
-    PartialEq,
-    Eq,
-    PartialOrd,
-    Ord,
-    Hash,
-    serde::Serialize,
-    serde::Deserialize,
-    schemars::JsonSchema,
-)]
-#[serde(rename_all = "lowercase")]
-pub enum Place {
-    Left,
-    Right,
-    Top,
-    Bottom,
-}
-
-impl Place {
-    pub const ALL: [Place; 4] = [Place::Left, Place::Right, Place::Top, Place::Bottom];
-
-    pub fn index(self) -> usize {
-        self as usize
-    }
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Place::Left => "left",
-            Place::Right => "right",
-            Place::Top => "top",
-            Place::Bottom => "bottom",
-        }
-    }
-    /// As a heading: "Left side panel".
-    pub fn label_title(self) -> &'static str {
-        match self {
-            Place::Left => "Left side panel",
-            Place::Right => "Right side panel",
-            Place::Top => "Top center panel",
-            Place::Bottom => "Bottom center panel",
-        }
-    }
-    pub fn short_label(self) -> &'static str {
-        match self {
-            Place::Left => "Left",
-            Place::Right => "Right",
-            Place::Top => "Top",
-            Place::Bottom => "Bottom",
-        }
-    }
-    pub fn label(self) -> &'static str {
-        match self {
-            Place::Left => "left side panel",
-            Place::Right => "right side panel",
-            Place::Top => "top center panel",
-            Place::Bottom => "bottom center panel",
-        }
-    }
-    pub fn parse(s: &str) -> Option<Self> {
-        match s {
-            "left" => Some(Place::Left),
-            "right" => Some(Place::Right),
-            "top" => Some(Place::Top),
-            "bottom" => Some(Place::Bottom),
-            _ => None,
-        }
-    }
-    /// A side panel: full height, sized by width only.
-    pub fn is_side(self) -> bool {
-        matches!(self, Place::Left | Place::Right)
-    }
-    pub fn limits(self) -> Limits {
-        if self.is_side() {
-            SIDE_LIMITS
-        } else {
-            CENTER_LIMITS
-        }
-    }
-    /// Tried in order when settings name no hotkey: vim's h, j, k, l for
-    /// left, down, up, right, then fallbacks.
-    fn default_hotkeys(self) -> &'static [&'static str] {
-        match self {
-            Place::Left => &["Ctrl+Shift+Alt+H", "Ctrl+Alt+H"],
-            Place::Bottom => &["Ctrl+Shift+Alt+J", "Ctrl+Alt+M"],
-            Place::Top => &["Ctrl+Shift+Alt+K", "Ctrl+Alt+U"],
-            Place::Right => &["Ctrl+Shift+Alt+L", "Ctrl+Alt+J"],
-        }
+pub fn limits(place: Place) -> Limits {
+    if place.is_side() {
+        SIDE_LIMITS
+    } else {
+        CENTER_LIMITS
     }
 }
 
-/// How a tool shows.
-#[derive(
-    Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize, schemars::JsonSchema,
-)]
-#[serde(rename_all = "lowercase")]
-pub enum WindowType {
-    /// In its place's panel, with the other `popup` tools there.
-    Popup,
-    /// In a window of its own.
-    Normal,
-}
-
-/// The GPUI kind of the window a tool shows in: a `popup` tool's panel, or a
-/// `normal` tool's own window.
-impl From<WindowType> for WindowKind {
-    fn from(window_type: WindowType) -> Self {
-        match window_type {
-            WindowType::Popup => WindowKind::PopUp,
-            WindowType::Normal => WindowKind::Normal,
-        }
-    }
-}
-
-impl WindowType {
-    /// As Settings shows it.
-    pub fn label(self) -> &'static str {
-        match self {
-            WindowType::Popup => "Panel",
-            WindowType::Normal => "Own window",
-        }
-    }
-
-    pub fn as_str(self) -> &'static str {
-        match self {
-            WindowType::Popup => "popup",
-            WindowType::Normal => "normal",
-        }
+/// Tried in order when settings name no hotkey: vim's h, j, k, l for
+/// left, down, up, right, then fallbacks.
+fn default_hotkeys(place: Place) -> &'static [&'static str] {
+    match place {
+        Place::Left => &["Ctrl+Shift+Alt+H", "Ctrl+Alt+H"],
+        Place::Bottom => &["Ctrl+Shift+Alt+J", "Ctrl+Alt+M"],
+        Place::Top => &["Ctrl+Shift+Alt+K", "Ctrl+Alt+U"],
+        Place::Right => &["Ctrl+Shift+Alt+L", "Ctrl+Alt+J"],
     }
 }
 
@@ -311,7 +195,7 @@ pub struct Panel {
     pub faded_alpha: u8,
     /// Shown at `faded_alpha` while its slider is held.
     pub previewing: bool,
-    /// The chord from settings, if any (otherwise `Place::default_hotkeys`).
+    /// The chord from settings, if any (otherwise `default_hotkeys`).
     pub hotkey_setting: Option<String>,
     /// The chord actually registered.
     pub hotkey: Option<String>,
@@ -328,8 +212,8 @@ impl Panel {
             enabled: true,
             margin_x: 0.,
             margin_y: 0.,
-            width: place.limits().default_width,
-            height: place.limits().default_height,
+            width: limits(place).default_width,
+            height: limits(place).default_height,
             active: String::new(),
             shown: false,
             hwnd: None,
@@ -348,7 +232,7 @@ impl Panel {
 
     /// Sets the size, within the place's limits (`height` is ignored for side panels).
     pub fn set_size(&mut self, width: f32, height: f32) {
-        let limits = self.place.limits();
+        let limits = limits(self.place);
         self.width = width.round().clamp(limits.width.0, limits.width.1);
         if let Some((min, max)) = limits.height {
             self.height = height.round().clamp(min, max);
@@ -357,7 +241,7 @@ impl Panel {
 
     /// Sets the margins, within the place's limits.
     pub fn set_margins(&mut self, margin_x: f32, margin_y: f32) {
-        let limits = self.place.limits();
+        let limits = limits(self.place);
         self.margin_x = margin_x.round().clamp(0., limits.margin_x);
         self.margin_y = margin_y.round().clamp(0., limits.margin_y);
     }
@@ -534,17 +418,9 @@ pub struct SolState {
 
 pub type Shared = Rc<RefCell<SolState>>;
 
-/// `%APPDATA%\sol` (settings, the scratchpad, tool data).
 /// Given to the Sol a restart starts: it waits for this one to be gone
 /// instead of handing over to it.
 pub const RESTART_ARG: &str = "--restarted";
-
-pub fn data_dir() -> PathBuf {
-    std::env::var_os("APPDATA")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from("."))
-        .join("sol")
-}
 
 pub fn settings_path() -> PathBuf {
     data_dir().join("settings.json")
@@ -1112,8 +988,7 @@ fn register_hotkeys(
             let (candidates, error) = match &s.panel(place).hotkey_setting {
                 Some(setting) => parse(setting),
                 None => (
-                    place
-                        .default_hotkeys()
+                    default_hotkeys(place)
                         .iter()
                         .filter_map(|c| Chord::parse(c).ok())
                         .collect(),
@@ -1693,8 +1568,7 @@ impl Host {
             Command::SetPanelHotkey(place, setting) => {
                 let candidates = match &setting {
                     Some(chord) => Chord::parse(chord).map(|c| vec![c]),
-                    None => Ok(place
-                        .default_hotkeys()
+                    None => Ok(default_hotkeys(place)
                         .iter()
                         .filter_map(|c| Chord::parse(c).ok())
                         .collect()),

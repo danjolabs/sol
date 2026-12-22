@@ -26,7 +26,7 @@ fn main() {
     println!("cargo:rustc-env=SOL_VERSION={version}");
     watch_git();
     // The dirty mark goes stale unless editing a tracked file reruns this.
-    for path in ["src", "Cargo.toml", "Cargo.lock"] {
+    for path in ["src", "crates", "Cargo.toml", "Cargo.lock"] {
         println!("cargo:rerun-if-changed={path}");
     }
 

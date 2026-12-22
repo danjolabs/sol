@@ -11,11 +11,13 @@ use gpui_kit::{
     Window, canvas, div, prelude::FluentBuilder as _, px, rgb,
 };
 
+use sol_core::{Place, ToolView, ui};
+
 use super::{
-    Command, Place, Shared,
+    Command, Shared,
     tool_window::{action_bar, icon_button, pin_button},
 };
-use crate::{platform::win, tools::ToolView, ui};
+use crate::platform::win;
 
 /// The opacity slider moves in steps of 5%.
 const OPACITY_STEP: f32 = 0.05;

@@ -1,3 +1,14 @@
+[workspace]
+members = ["crates/*"]
+
+[workspace.dependencies]
+# Defaults to the `gpui-pre` engine; GPUI Fast only.
+gpui-kit = { version = "=1.1.0", default-features = false, features = ["gpui-fast"] }
+schemars = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+windows-sys = "0.101"
+
 [package]
 name = "sol"
 version = "0.0.1"
@@ -7,29 +18,25 @@ repository = "https://github.com/danjolabs/sol"
 default-run = "sol"
 
 [dependencies]
-# Defaults to the `gpui-pre` engine; GPUI Fast only.
-gpui-kit = { version = "=1.1.0", default-features = false, features = ["gpui-fast"] }
-gpui-webview = { version = "=1.1.0", default-features = false, features = ["gpui-fast"] }
+sol-core = { path = "crates/sol-core" }
+sol-tools = { path = "crates/sol-tools" }
+gpui-kit.workspace = true
 gpui-fast-platform = { version = "=0.1.24", default-features = false, features = ["windows-manifest-provided-by-host"] }
-wry = "0.57"
-anyhow = "1"
 raw-window-handle = "0.6"
-event-listener = "5"
-serde = { version = "1", features = ["derive"] }
-serde_json = "1"
-schemars = "1"
+serde.workspace = true
+serde_json.workspace = true
+schemars.workspace = true
 semver = "1"
 sha2 = "0.11"
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.101", features = [
+windows-sys = { workspace = true, features = [
     "Win32_Foundation",
     "Win32_Graphics_Dwm",
     "Win32_Graphics_Gdi",
     "Win32_Security",
     "Win32_Storage_FileSystem",
     "Win32_System_Console",
-    "Win32_System_Diagnostics_Debug",
     "Win32_System_IO",
     "Win32_System_LibraryLoader",
     "Win32_System_Pipes",

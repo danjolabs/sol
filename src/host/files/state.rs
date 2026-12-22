@@ -6,8 +6,7 @@ use std::{collections::BTreeMap, path::PathBuf};
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-
-use crate::host::{Place, data_dir};
+use sol_core::{Place, data_dir};
 
 #[derive(Serialize, Deserialize, Default)]
 #[serde(default)]

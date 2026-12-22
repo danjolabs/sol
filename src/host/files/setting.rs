@@ -6,8 +6,7 @@ use std::{collections::BTreeMap, path::Path};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
-
-use crate::host::{Place, WindowType};
+use sol_core::{Place, WindowType};
 
 const SCHEMA_FILE: &str = "settings.schema.json";
 

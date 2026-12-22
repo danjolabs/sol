@@ -10,12 +10,14 @@ use gpui_kit::{
     WindowOptions, div, point, prelude::FluentBuilder as _, px, rgb, rgba, size,
 };
 
+use sol_core::{ToolView, WindowType, ui::theme};
+
 use super::{
-    Command, Panel, Shared, WindowType,
+    Command, Panel, Shared,
     files::state::{WindowMode, WindowState},
     main_window::title_bar,
 };
-use crate::{platform::win, tools::ToolView, ui::theme};
+use crate::platform::win;
 
 pub struct ToolRoot {
     state: Shared,

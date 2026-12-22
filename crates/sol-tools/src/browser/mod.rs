@@ -16,14 +16,11 @@ use gpui_kit::{
 };
 use gpui_webview::WebView;
 use serde_json::{Map, Value, json};
-use wry::{PageLoadEvent, WebContext, WebViewBuilder};
-
-use super::{Entry, OwnSettings, Tool, ToolView};
-use crate::{
-    host::{Place, WindowType, data_dir},
-    revision::Revision,
+use sol_core::{
+    Entry, OwnSettings, Place, Revision, Tool, ToolView, WindowType, data_dir,
     ui::{setting_row, theme},
 };
+use wry::{PageLoadEvent, WebContext, WebViewBuilder};
 
 /// The empty page, shown with an empty address bar.
 const BLANK: &str = "about:blank";
@@ -111,7 +108,9 @@ pub fn tool(saved: Option<&Value>) -> Tool {
             window_type: WindowType::Popup,
         },
         view: Box::new(move |window, cx| {
-            Rc::new(cx.new(|cx| Browser::new(state.clone(), window, cx)))
+            Rc::new(BrowserHandle(
+                cx.new(|cx| Browser::new(state.clone(), window, cx)),
+            ))
         }),
         page: None,
         start: None,
@@ -414,14 +413,17 @@ impl Render for Browser {
     }
 }
 
-impl ToolView for Entity<Browser> {
+/// The panel view as the host holds it.
+struct BrowserHandle(Entity<Browser>);
+
+impl ToolView for BrowserHandle {
     fn view(&self) -> gpui_kit::AnyView {
-        self.clone().into()
+        self.0.clone().into()
     }
 
     /// WebView2 is a native window: hide it while another tool has the panel.
     fn set_shown(&self, shown: bool, cx: &mut gpui_kit::App) {
-        if let Some(page) = self.read(cx).page.clone() {
+        if let Some(page) = self.0.read(cx).page.clone() {
             page.update(cx, |page, _| if shown { page.show() } else { page.hide() });
         }
     }
@@ -429,7 +431,7 @@ impl ToolView for Entity<Browser> {
     /// The page, if it is up (WebView2 takes the keyboard natively), else the
     /// address bar, which the empty page also leaves it to.
     fn focus(&self, window: &mut Window, cx: &mut gpui_kit::App) {
-        let browser = self.read(cx);
+        let browser = self.0.read(cx);
         let blank = *browser.state.url.borrow() == BLANK;
         match browser.page.clone().filter(|_| !blank) {
             Some(page) => {

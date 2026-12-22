@@ -11,8 +11,9 @@ use std::{
 use gpui_kit::{App, AsyncApp};
 use serde_json::{Value, json};
 
-use super::{Command, Host, Place, WindowType, control_client::SCHEME};
-use crate::revision::Revision;
+use sol_core::{Place, Revision, WindowType};
+
+use super::{Command, Host, control_client::SCHEME};
 
 /// Requests from the pipe thread, each with the channel its reply goes back on.
 #[derive(Default)]

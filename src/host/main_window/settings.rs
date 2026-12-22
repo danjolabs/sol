@@ -10,18 +10,19 @@ use gpui_kit::{
     ParentElement as _, Render, ScrollHandle, SharedString, StatefulInteractiveElement as _,
     Styled as _, Subscription, Window, div, prelude::FluentBuilder as _, px, rgb, rgba,
 };
-
-use crate::host::{
-    Command, Panel, Place, Shared, ToolInfo, WindowType, settings_path,
-    update::{CURRENT, UpdateStatus},
-};
-use crate::{
-    platform::win::Chord,
+use sol_core::{
+    Place, WindowType,
     ui::{
         OnChange, Steps, button, disabled_segment, fixed_button, group, segment, setting_row,
         stepper, theme, toggle,
     },
 };
+
+use crate::host::{
+    Command, Panel, Shared, ToolInfo, limits, settings_path,
+    update::{CURRENT, UpdateStatus},
+};
+use crate::platform::win::Chord;
 
 /// The panels column, and the map in it (16:9).
 const PANELS_WIDTH: f32 = 470.;
@@ -906,7 +907,7 @@ fn restart_banner(state: &Shared, t: &ToolInfo) -> AnyElement {
 /// The picked panel's size and margins, one row each.
 fn panel_editor(state: &Shared, p: &Panel, hotkey_row: AnyElement) -> impl IntoElement {
     let place = p.place;
-    let limits = place.limits();
+    let limits = limits(place);
     let (width, height, margin_x, margin_y) = (p.width, p.height, p.margin_x, p.margin_y);
     let size = move |w: f32, h: f32| Command::SetSize {
         place,

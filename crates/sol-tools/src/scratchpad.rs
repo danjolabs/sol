@@ -9,12 +9,7 @@ use gpui_kit::{
     AnyView, App, AppContext as _, Context, Entity, Focusable as _, IntoElement,
     ParentElement as _, Render, SharedString, Styled as _, Subscription, Window, div, px, rgb,
 };
-
-use super::{Entry, Page, Tool, ToolView};
-use crate::{
-    host::{Place, WindowType, data_dir},
-    revision::Revision,
-};
+use sol_core::{Entry, Page, Place, Revision, Tool, ToolView, WindowType, data_dir};
 
 /// How long typing pauses before an editor hands its edits to the store.
 const HAND_OVER_AFTER: Duration = Duration::from_millis(250);
@@ -34,7 +29,9 @@ pub fn tool() -> Tool {
             window_type: WindowType::Popup,
         },
         view: Box::new(move |window, cx| {
-            Rc::new(cx.new(|cx| Scratchpad::new(view_store.clone(), false, window, cx)))
+            Rc::new(ScratchpadHandle(cx.new(|cx| {
+                Scratchpad::new(view_store.clone(), false, window, cx)
+            })))
         }),
         page: Some(Page {
             label: "Scratchpad",
@@ -222,13 +219,17 @@ impl Render for Scratchpad {
     }
 }
 
-impl ToolView for Entity<Scratchpad> {
+/// The panel view as the host holds it.
+struct ScratchpadHandle(Entity<Scratchpad>);
+
+impl ToolView for ScratchpadHandle {
     fn view(&self) -> AnyView {
-        self.clone().into()
+        self.0.clone().into()
     }
 
     fn focus(&self, window: &mut Window, cx: &mut App) {
-        self.read(cx)
+        self.0
+            .read(cx)
             .editor
             .read(cx)
             .focus_handle(cx)
@@ -236,6 +237,6 @@ impl ToolView for Entity<Scratchpad> {
     }
 
     fn sync(&self, cx: &mut App) {
-        self.update(cx, |pad, cx| pad.hand_over(cx));
+        self.0.update(cx, |pad, cx| pad.hand_over(cx));
     }
 }
