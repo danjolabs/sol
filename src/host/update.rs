@@ -119,8 +119,10 @@ pub fn install(release: &Release) -> Result<(), String> {
     let setup = dir.join(&setup_name);
     verify(&setup, &setup_name, &dir.join("SHA256SUMS"))?;
 
+    // Sol has quit by the time a silent install can fail, so only this log says why.
+    let log = format!("/LOG={}", dir.join("setup.log").display());
     Command::new(&setup)
-        .args(["/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART"])
+        .args(["/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", &log])
         .spawn()
         .map_err(|e| format!("installer didn't start: {e}"))?;
     Ok(())
