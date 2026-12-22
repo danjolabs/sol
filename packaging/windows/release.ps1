@@ -14,6 +14,7 @@ The tag must already be pushed: the release is refused rather than tagging anoth
 Builds from the current commit even when it isn't the release tag, to try the installer.
 A snapshot can't be published.
 #>
+#Requires -Version 7.4
 param(
     [switch]$Publish,
     [switch]$Snapshot
