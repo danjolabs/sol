@@ -82,6 +82,8 @@ fn parse(host: &Host, path: &str) -> Result<Vec<Command>, String> {
         ["app", "restart"] => vec![Command::Restart],
         ["app", "hide-from-capture", "on"] => vec![Command::SetHideFromCapture(true)],
         ["app", "hide-from-capture", "off"] => vec![Command::SetHideFromCapture(false)],
+        ["app", "start-at-sign-in", "on"] => vec![Command::SetStartAtSignIn(true)],
+        ["app", "start-at-sign-in", "off"] => vec![Command::SetStartAtSignIn(false)],
         ["panel", which, action] => {
             let place = place(which)?;
             let shown = s.panel(place).shown;

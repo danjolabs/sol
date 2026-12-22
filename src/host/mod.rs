@@ -34,6 +34,7 @@ use serde_json::{Value, json};
 use crate::{
     platform::{
         native::{self, NativeHandle},
+        startup,
         win::{self, Chord, Hotkey, Tray, TrayAction},
     },
     revision::Revision,
@@ -461,6 +462,8 @@ pub enum Command {
         margin_y: f32,
     },
     SetHideFromCapture(bool),
+    /// Whether signing in to Windows starts Sol.
+    SetStartAtSignIn(bool),
     /// Whether a tool's panel or window takes the keyboard from the next time it shows.
     SetToolFocus(String, bool),
     /// Keeps a `normal` tool's window above other windows, or lets it go.
@@ -507,6 +510,8 @@ pub struct SolState {
     pub tools: Vec<ToolInfo>,
     pub panels: [Panel; 4],
     pub hide_from_capture: bool,
+    /// As Windows had it when last read; not in `settings.json`.
+    pub start_at_sign_in: bool,
     pub update: UpdateStatus,
     /// The `normal` tools' windows, by tool id: as `state.json` had them, then
     /// as they are once shown.
@@ -556,6 +561,7 @@ impl SolState {
             tools: tools.iter().map(ToolInfo::built_in).collect(),
             panels: Place::ALL.map(Panel::new),
             hide_from_capture: true,
+            start_at_sign_in: startup::starts_at_sign_in(),
             update: UpdateStatus::default(),
             windows,
             own_settings: BTreeMap::new(),
@@ -742,6 +748,7 @@ impl SolState {
             "revision": self.revision.get() as f64,
             "panels": self.panels.iter().map(Panel::snapshot).collect::<Vec<_>>(),
             "hide_from_capture": self.hide_from_capture,
+            "start_at_sign_in": self.start_at_sign_in,
             "page_request": { "id": self.page_request.0 as f64, "page": self.page_request.1 },
             "tools": self.tools.iter().map(|p| json!({
                 "id": p.id,
@@ -1634,6 +1641,15 @@ impl Host {
                 s.save_settings();
                 s.revision.bump();
             }
+            Command::SetStartAtSignIn(on) => {
+                let result = startup::set_starts_at_sign_in(on);
+                let mut s = self.state.borrow_mut();
+                if let Err(error) = result {
+                    s.log(format!("start at sign-in not changed: {error}"));
+                }
+                s.start_at_sign_in = startup::starts_at_sign_in();
+                s.revision.bump();
+            }
             Command::SetHideFromCapture(on) => {
                 let mut s = self.state.borrow_mut();
                 s.hide_from_capture = on;
@@ -1668,6 +1684,8 @@ impl Host {
                 {
                     let mut s = self.state.borrow_mut();
                     s.page_request = (s.page_request.0 + 1, page.unwrap_or_default());
+                    // Task Manager can change it while Sol runs.
+                    s.start_at_sign_in = startup::starts_at_sign_in();
                     s.revision.bump();
                 }
                 self.show_main(cx);

@@ -36,22 +36,20 @@ UninstallDisplayName=Sol
 ; Sol is asked to quit through its control pipe instead (see [Code]).
 CloseApplications=no
 
-[Tasks]
-Name: startup; Description: "Start Sol when you sign in"
-
 [Files]
 Source: "{#BinDir}\sol.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#BinDir}\sol-url.exe"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
 Name: "{userprograms}\Sol"; Filename: "{app}\sol.exe"
-Name: "{userstartup}\Sol"; Filename: "{app}\sol.exe"; Tasks: startup
 
 ; The same value Sol writes when it starts, so the two never fight over it.
 [Registry]
 Root: HKCU; Subkey: "Software\Classes\sol"; ValueType: string; ValueName: ""; ValueData: "URL:Sol"; Flags: uninsdeletekey
 Root: HKCU; Subkey: "Software\Classes\sol"; ValueType: string; ValueName: "URL Protocol"; ValueData: ""
 Root: HKCU; Subkey: "Software\Classes\sol\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\sol-url.exe"" ""%1"""
+; Sol's Settings write this value; uninstalling removes it.
+Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: none; ValueName: "Sol"; Flags: dontcreatekey uninsdeletevalue
 
 [Run]
 Filename: "{app}\sol.exe"; Description: "Start Sol"; Flags: nowait postinstall skipifsilent

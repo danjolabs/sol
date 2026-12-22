@@ -502,6 +502,17 @@ impl SettingsView {
             ),
             false,
         );
+        let at_sign_in = self.state.borrow().start_at_sign_in;
+        let startup = setting_row(
+            "Start Sol when you sign in",
+            Some("Sol starts with Windows, ready for its hotkeys."),
+            toggle(
+                "start-at-sign-in".into(),
+                at_sign_in,
+                send(state, Command::SetStartAtSignIn(!at_sign_in)),
+            ),
+            false,
+        );
         let file = setting_row(
             "Settings file",
             Some(&settings_path().display().to_string()),
@@ -543,7 +554,7 @@ impl SettingsView {
             "Applies to all of Sol.",
             None,
             vec![
-                group(None, None, vec![capture]).into_any_element(),
+                group(None, None, vec![startup, capture]).into_any_element(),
                 group(None, None, vec![file, restart, quit]).into_any_element(),
                 group(None, None, vec![version, update]).into_any_element(),
             ],
