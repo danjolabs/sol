@@ -12,7 +12,7 @@ fn main() {
         // exe embeds its own manifest (Common Controls v6, per-monitor DPI);
         // without it the process doesn't start.
         let manifest = Path::new(&env::var("CARGO_MANIFEST_DIR").unwrap())
-            .join("resources/windows/sol.manifest.xml");
+            .join("packaging/windows/sol.manifest.xml");
         println!("cargo:rerun-if-changed={}", manifest.display());
         println!("cargo:rustc-link-arg-bins=/MANIFEST:EMBED");
         println!(
