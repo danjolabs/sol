@@ -1,19 +1,13 @@
 //! Client side of Sol's control pipe, shared by `sol --sol <command>`, the
-//! single-instance check, and the `sol-url` protocol handler. std and
-//! windows-sys only, so the handler binary can include it with `#[path]`.
+//! single-instance check, and the `sol-url` protocol handler. std, windows-sys
+//! and sol-identity only, so the handler binary can include it with `#[path]`.
 
-/// The URL scheme: `sol://panel/left/toggle`.
-pub const SCHEME: &str = "sol";
-
-/// Local only (`PIPE_REJECT_REMOTE_CLIENTS`), default security: the creating user.
-#[allow(dead_code)]
-pub const PIPE_NAME: &str = r"\\.\pipe\sol-control";
+use sol_identity::SCHEME;
 
 /// Whether a command-line argument is one of our URLs.
 pub fn is_url(arg: &str) -> bool {
-    arg.len() > SCHEME.len()
-        && arg[..SCHEME.len()].eq_ignore_ascii_case(SCHEME)
-        && arg[SCHEME.len()..].starts_with(':')
+    arg.split_once(':')
+        .is_some_and(|(scheme, _)| scheme.eq_ignore_ascii_case(SCHEME))
 }
 
 /// Sends one command (a URL or a bare path such as `panel/left/toggle`) to the
@@ -22,6 +16,7 @@ pub fn is_url(arg: &str) -> bool {
 /// foreground, which is ours to give when we were just launched by a click.
 #[cfg(windows)]
 pub fn request(command: &str) -> std::io::Result<String> {
+    use sol_identity::PIPE_NAME;
     use std::{
         fs::OpenOptions,
         io::{BufRead, BufReader, Write},

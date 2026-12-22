@@ -91,8 +91,17 @@ pub fn limits(place: Place) -> Limits {
 }
 
 /// Tried in order when settings name no hotkey: vim's h, j, k, l for
-/// left, down, up, right, then fallbacks.
+/// left, down, up, right, then fallbacks. A development build takes the row
+/// above, since an installed Sol may hold these at the same time.
 fn default_hotkeys(place: Place) -> &'static [&'static str] {
+    if !sol_identity::PRODUCTION {
+        return match place {
+            Place::Left => &["Ctrl+Shift+Alt+Y"],
+            Place::Bottom => &["Ctrl+Shift+Alt+U"],
+            Place::Top => &["Ctrl+Shift+Alt+I"],
+            Place::Right => &["Ctrl+Shift+Alt+O"],
+        };
+    }
     match place {
         Place::Left => &["Ctrl+Shift+Alt+H", "Ctrl+Alt+H"],
         Place::Bottom => &["Ctrl+Shift+Alt+J", "Ctrl+Alt+M"],
@@ -696,12 +705,12 @@ fn main_window_options(cx: &App) -> WindowOptions {
         // The system title bar is hidden on Windows and macOS; `MainView` draws
         // its own (drag strip + caption buttons).
         titlebar: Some(TitlebarOptions {
-            title: Some("Sol".into()),
+            title: Some(sol_identity::NAME.into()),
             appears_transparent: cfg!(any(windows, target_os = "macos")),
             traffic_light_position: cfg!(target_os = "macos").then(|| point(px(12.), px(12.))),
         }),
         window_min_size: Some(size(px(640.), px(420.))),
-        app_id: Some("danjolabs-sol".into()),
+        app_id: Some(sol_identity::APP_ID.into()),
         ..Default::default()
     }
 }
@@ -950,7 +959,7 @@ fn finish_start(
                 Ok(what) => s.log(what),
                 Err(error) => s.log(format!(
                     "{}:// not registered: {error}",
-                    control_client::SCHEME
+                    sol_identity::SCHEME
                 )),
             }
         }
@@ -1677,7 +1686,9 @@ impl Host {
                 }
             };
             win::set_tray_update(match &s.update {
-                UpdateStatus::Available(release) => Some(release.version.clone()),
+                UpdateStatus::Available(release) if sol_identity::PRODUCTION => {
+                    Some(release.version.clone())
+                }
                 _ => None,
             });
             s.revision.bump();
@@ -1686,6 +1697,10 @@ impl Host {
     }
 
     fn install_update(&self, cx: &mut App) {
+        // The installer would update the installed Sol, not this one.
+        if !sol_identity::PRODUCTION {
+            return;
+        }
         let release = {
             let mut s = self.state.borrow_mut();
             let UpdateStatus::Available(release) = &s.update else {
@@ -2143,10 +2158,10 @@ fn spawn_fade_loop(host: Rc<Host>, cx: &mut App) {
     .detach();
 }
 
-/// Release builds look for a newer release soon after starting, then every
-/// few hours; debug builds only when asked, since they are rarely behind one.
+/// The installed Sol looks for a newer release soon after starting, then every
+/// few hours; a development build only when asked.
 fn spawn_update_checks(host: Rc<Host>, cx: &mut App) {
-    if cfg!(debug_assertions) {
+    if !sol_identity::PRODUCTION {
         return;
     }
     cx.spawn(async move |cx: &mut AsyncApp| {

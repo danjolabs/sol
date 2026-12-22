@@ -228,7 +228,7 @@ impl Render for MainView {
             .flex_col()
             .bg(rgb(theme::BACKGROUND))
             .text_color(rgb(theme::FOREGROUND))
-            .child(title_bar("Sol".into()))
+            .child(title_bar(sol_identity::NAME.into()))
             .child(
                 div()
                     .flex_1()

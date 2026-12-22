@@ -3,6 +3,8 @@
 
 #[cfg(windows)]
 mod imp {
+    // The installer removes the value named `Sol` when Sol is uninstalled.
+    use sol_identity::NAME;
     use windows_sys::Win32::{
         Foundation::{ERROR_FILE_NOT_FOUND, ERROR_SUCCESS},
         System::Registry::{
@@ -15,9 +17,6 @@ mod imp {
     /// Where Task Manager and Windows Settings record an entry they turned off.
     const APPROVED: &str =
         r"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run";
-    /// The installer removes the value with this name when Sol is uninstalled.
-    const NAME: &str = "Sol";
-
     fn wide(s: &str) -> Vec<u16> {
         s.encode_utf16().chain(Some(0)).collect()
     }

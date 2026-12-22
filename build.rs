@@ -34,6 +34,8 @@ fn main() {
         winresource::WindowsResource::new()
             .set("FileVersion", &format!("{package}.0"))
             .set("ProductVersion", &version)
+            .set("ProductName", sol_identity::NAME)
+            .set("FileDescription", sol_identity::NAME)
             .compile()
             .expect("compiling the Windows version resource");
     }

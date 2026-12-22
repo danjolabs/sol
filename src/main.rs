@@ -6,6 +6,9 @@
 //! - `sol --sol <command>`: send a command to the running Sol and print its JSON reply.
 //! - `sol sol://<command>`: the same, starting Sol first if it isn't running.
 //! - `sol --unregister-scheme`: remove the `sol://` URL handler.
+//!
+//! A development build is a Sol of its own (see `sol_identity`): it talks to a
+//! running development Sol only, and its URLs are `sol-dev://`.
 
 // A release build starts from shortcuts without a console window; debug builds
 // keep theirs so a terminal shows the log and waits for `--sol` replies.
@@ -26,7 +29,7 @@ fn main() {
     match args.first().map(String::as_str) {
         Some("--unregister-scheme") => {
             match host::unregister_scheme() {
-                Ok(()) => println!("removed {}://", control_client::SCHEME),
+                Ok(()) => println!("removed {}://", sol_identity::SCHEME),
                 Err(error) => eprintln!("{error}"),
             }
             return;
@@ -36,7 +39,7 @@ fn main() {
             match control_client::request(command) {
                 Ok(reply) => println!("{reply}"),
                 Err(error) => {
-                    eprintln!("Sol is not running ({error})");
+                    eprintln!("{} is not running ({error})", sol_identity::NAME);
                     std::process::exit(1);
                 }
             }

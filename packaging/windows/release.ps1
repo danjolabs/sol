@@ -55,7 +55,20 @@ try {
         throw 'Inno Setup 6 not found. Install it with: winget install JRSoftware.InnoSetup'
     }
 
-    cargo build --release --locked
+    # Makes this build the Sol that gets installed, rather than a development one.
+    $env:SOL_PRODUCTION = '1'
+    try {
+        cargo build --release --locked
+    }
+    finally {
+        Remove-Item Env:SOL_PRODUCTION
+    }
+    foreach ($exe in 'sol.exe', 'sol-url.exe') {
+        $name = (Get-Item "$root\target\release\$exe").VersionInfo.ProductName
+        if ($name -ne 'Sol') {
+            throw "$exe is a development build ('$name'), not the Sol to install."
+        }
+    }
 
     $dist = Join-Path $root 'dist'
     New-Item -ItemType Directory -Force $dist | Out-Null

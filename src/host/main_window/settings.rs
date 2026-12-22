@@ -856,6 +856,14 @@ fn update_row(state: &Shared) -> AnyElement {
         ),
         UpdateStatus::Checking => ("Checking…".to_string(), div().into_any_element(), false),
         UpdateStatus::UpToDate => ("Sol is up to date.".to_string(), check(), false),
+        UpdateStatus::Available(release) if !sol_identity::PRODUCTION => (
+            format!(
+                "{} is out, for the installed Sol; a development build doesn't install it.",
+                release.version
+            ),
+            check(),
+            false,
+        ),
         UpdateStatus::Available(release) => (
             format!("{} is out. Sol restarts to install it.", release.version),
             button(

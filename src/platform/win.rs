@@ -323,7 +323,7 @@ mod imp {
         nid.uCallbackMessage = WM_TRAY;
         // Placeholder: the stock application icon.
         nid.hIcon = unsafe { LoadIconW(std::ptr::null_mut(), IDI_APPLICATION) };
-        for (slot, c) in nid.szTip.iter_mut().zip("Sol".encode_utf16()) {
+        for (slot, c) in nid.szTip.iter_mut().zip(sol_identity::NAME.encode_utf16()) {
             *slot = c;
         }
         unsafe { Shell_NotifyIconW(NIM_ADD, &nid) };
@@ -341,7 +341,12 @@ mod imp {
     fn show_tray_menu(h: HWND) {
         unsafe {
             let menu = CreatePopupMenu();
-            let (open, settings, quit) = (wide("Open Sol"), wide("Settings"), wide("Quit Sol"));
+            let name = sol_identity::NAME;
+            let (open, settings, quit) = (
+                wide(&format!("Open {name}")),
+                wide("Settings"),
+                wide(&format!("Quit {name}")),
+            );
             AppendMenuW(menu, MF_STRING, MENU_OPEN, open.as_ptr());
             AppendMenuW(menu, MF_STRING, MENU_SETTINGS, settings.as_ptr());
             if let Some(version) = TRAY_UPDATE.lock().unwrap().clone() {
@@ -413,7 +418,7 @@ mod imp {
             wc.hInstance = instance;
             wc.lpszClassName = class.as_ptr();
             RegisterClassW(&wc);
-            let title = wide("Sol");
+            let title = wide(sol_identity::NAME);
             let h = CreateWindowExW(
                 0,
                 class.as_ptr(),

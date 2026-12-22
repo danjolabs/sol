@@ -12,8 +12,9 @@ use gpui_kit::{App, AsyncApp};
 use serde_json::{Value, json};
 
 use sol_core::{Place, Revision, WindowType};
+use sol_identity::SCHEME;
 
-use super::{Command, Host, control_client::SCHEME};
+use super::{Command, Host};
 
 /// Requests from the pipe thread, each with the channel its reply goes back on.
 #[derive(Default)]
@@ -145,7 +146,7 @@ fn parse(host: &Host, path: &str) -> Result<Vec<Command>, String> {
 #[cfg(windows)]
 mod imp {
     use super::*;
-    use crate::host::control_client::PIPE_NAME;
+    use sol_identity::{NAME, PIPE_NAME};
     use std::time::Duration;
     use windows_sys::Win32::{
         Foundation::{CloseHandle, ERROR_PIPE_CONNECTED, GetLastError, INVALID_HANDLE_VALUE},
@@ -170,6 +171,7 @@ mod imp {
         let pipe = unsafe {
             CreateNamedPipeW(
                 name.as_ptr(),
+                // Local only, default security: the creating user.
                 PIPE_ACCESS_DUPLEX | FILE_FLAG_FIRST_PIPE_INSTANCE,
                 PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS,
                 1,
@@ -260,9 +262,11 @@ mod imp {
         }
     }
 
-    const KEY: &str = r"Software\Classes\sol";
+    fn scheme_key() -> String {
+        format!(r"Software\Classes\{SCHEME}")
+    }
 
-    /// Points `sol://` (per user, no admin) at the protocol handler
+    /// Points [`SCHEME`] (per user, no admin) at the protocol handler
     /// next to the running exe, unless it already does. Returns what it did.
     pub fn register_scheme() -> Result<String, String> {
         use windows_sys::Win32::System::Registry::{
@@ -277,14 +281,16 @@ mod imp {
             ));
         }
         let command = format!("\"{}\" \"%1\"", handler.display());
-        let command_key = wide(&format!(r"{KEY}\shell\open\command"));
+        let key = scheme_key();
+        let command_key = format!(r"{key}\shell\open\command");
+        let command_key_wide = wide(&command_key);
 
         let mut current = vec![0u16; 1024];
         let mut size = (current.len() * 2) as u32;
         let found = unsafe {
             RegGetValueW(
                 HKEY_CURRENT_USER,
-                command_key.as_ptr(),
+                command_key_wide.as_ptr(),
                 std::ptr::null(),
                 RRF_RT_REG_SZ,
                 std::ptr::null_mut(),
@@ -324,16 +330,16 @@ mod imp {
                 ))
             }
         };
-        set(KEY, None, "URL:Sol")?;
-        set(KEY, Some("URL Protocol"), "")?;
-        set(&format!(r"{KEY}\shell\open\command"), None, &command)?;
+        set(&key, None, &format!("URL:{NAME}"))?;
+        set(&key, Some("URL Protocol"), "")?;
+        set(&command_key, None, &command)?;
         Ok(format!("registered {SCHEME}:// → {}", handler.display()))
     }
 
     /// Removes the scheme (`sol --unregister-scheme`).
     pub fn unregister_scheme() -> Result<(), String> {
         use windows_sys::Win32::System::Registry::{HKEY_CURRENT_USER, RegDeleteTreeW};
-        let key = wide(KEY);
+        let key = wide(&scheme_key());
         match unsafe { RegDeleteTreeW(HKEY_CURRENT_USER, key.as_ptr()) } {
             0 | 2 => Ok(()), // 2: not found
             status => Err(format!("RegDeleteTreeW: {status}")),

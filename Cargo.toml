@@ -19,6 +19,7 @@ default-run = "sol"
 
 [dependencies]
 sol-core = { path = "crates/sol-core" }
+sol-identity = { path = "crates/sol-identity" }
 sol-tools = { path = "crates/sol-tools" }
 gpui-kit.workspace = true
 gpui-fast-platform = { version = "=0.1.24", default-features = false, features = ["windows-manifest-provided-by-host"] }
@@ -49,4 +50,5 @@ windows-sys = { workspace = true, features = [
 ] }
 
 [build-dependencies]
+sol-identity = { path = "crates/sol-identity" }
 winresource = "0.1"

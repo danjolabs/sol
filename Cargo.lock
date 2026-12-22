@@ -6535,6 +6535,7 @@ dependencies = [
  "serde_json",
  "sha2 0.11.3",
  "sol-core",
+ "sol-identity",
  "sol-tools",
  "windows-sys 0.101.0",
  "winresource",
@@ -6550,8 +6551,13 @@ dependencies = [
  "schemars",
  "serde",
  "serde_json",
+ "sol-identity",
  "windows-sys 0.101.0",
 ]
+
+[[package]]
+name = "sol-identity"
+version = "0.0.0"
 
 [[package]]
 name = "sol-tools"

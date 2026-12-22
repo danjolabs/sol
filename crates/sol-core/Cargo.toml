@@ -5,6 +5,7 @@ edition = "2024"
 publish = false
 
 [dependencies]
+sol-identity = { path = "../sol-identity" }
 gpui-kit.workspace = true
 anyhow = "1"
 event-listener = "5"

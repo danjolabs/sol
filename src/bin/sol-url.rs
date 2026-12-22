@@ -1,4 +1,4 @@
-//! The `sol://` URL handler: forwards the URL to the running Sol, or starts
+//! The `sol://` (or `sol-dev://`) URL handler: forwards the URL to the running Sol, or starts
 //! Sol with it. A GUI-subsystem exe, so opening a URL flashes no console.
 #![windows_subsystem = "windows"]
 

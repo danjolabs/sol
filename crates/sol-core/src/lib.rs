@@ -17,10 +17,11 @@ pub use tool::{
     ViewFactory,
 };
 
-/// `%APPDATA%\sol` (settings, the scratchpad, tool data).
+/// `%APPDATA%\sol` (settings, the scratchpad, tool data), or a development
+/// build's own folder.
 pub fn data_dir() -> PathBuf {
     std::env::var_os("APPDATA")
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from("."))
-        .join("sol")
+        .join(sol_identity::DATA_FOLDER)
 }
