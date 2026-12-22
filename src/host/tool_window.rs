@@ -41,13 +41,16 @@ impl ToolRoot {
         let pinned = self.state.borrow().tool(&self.id).is_some_and(|t| t.pinned);
         let state = self.state.clone();
         let id = self.id.clone();
-        action_bar(cfg!(windows).then(|| {
-            pin_button(pinned, move |_, _, _| {
-                state
-                    .borrow_mut()
-                    .push(Command::SetToolPinned(id.clone(), !pinned))
-            })
-        }))
+        action_bar(
+            [],
+            cfg!(windows).then(|| {
+                pin_button(pinned, move |_, _, _| {
+                    state
+                        .borrow_mut()
+                        .push(Command::SetToolPinned(id.clone(), !pinned))
+                })
+            }),
+        )
     }
 
     pub fn focus_tool(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -82,18 +85,23 @@ impl Render for ToolRoot {
     }
 }
 
-/// The strip under a tool, in its own window or a panel, with its actions on
-/// the right.
-pub(super) fn action_bar(actions: impl IntoIterator<Item = AnyElement>) -> impl IntoElement {
+/// The strip under a tool, in its own window or a panel, with controls at
+/// its start and actions at its end.
+pub(super) fn action_bar(
+    start: impl IntoIterator<Item = AnyElement>,
+    end: impl IntoIterator<Item = AnyElement>,
+) -> impl IntoElement {
     div()
         .h(px(24.))
         .flex_none()
         .flex()
-        .justify_end()
+        .pl(px(6.))
         .bg(rgb(theme::CHROME))
         .border_t_1()
         .border_color(rgb(theme::BORDER))
-        .children(actions)
+        .children(start)
+        .child(div().flex_1())
+        .children(end)
 }
 
 /// An action bar button showing a Segoe Fluent Icons glyph; `on` draws it

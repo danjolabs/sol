@@ -304,6 +304,10 @@ pub struct Panel {
     /// Pinned, shown and not focused: see-through, and clickable only on its
     /// focus button.
     pub faded: bool,
+    /// Its opacity while faded, out of 255.
+    pub faded_alpha: u8,
+    /// Shown at `faded_alpha` while its slider is held.
+    pub previewing: bool,
     /// The chord from settings, if any (otherwise `Place::default_hotkeys`).
     pub hotkey_setting: Option<String>,
     /// The chord actually registered.
@@ -330,6 +334,8 @@ impl Panel {
             armed: false,
             pinned: false,
             faded: false,
+            faded_alpha: FADED_ALPHA,
+            previewing: false,
             hotkey_setting: None,
             hotkey: None,
             hotkey_error: None,
@@ -424,6 +430,7 @@ impl Panel {
             "margin_x": self.margin_x,
             "margin_y": self.margin_y,
             "pinned": self.pinned,
+            "faded_alpha": self.faded_alpha,
         })
     }
 }
@@ -460,6 +467,12 @@ pub enum Command {
     SetPanelPinned(Place, bool),
     /// Gives a shown panel the focus, and its active tool the keyboard.
     FocusPanel(Place),
+    /// A panel's opacity while faded, out of 255 (at least `MIN_FADED_ALPHA`),
+    /// shown on the panel until `EndFadePreview`. Sent on every move of its
+    /// slider, so `state.json` gets it with the next sync rather than at once.
+    SetPanelFadedAlpha(Place, u8),
+    /// The slider is let go: a panel that isn't faded is opaque again.
+    EndFadePreview(Place),
     /// The window type a tool gets from the next start.
     SetToolWindowType(String, WindowType),
     /// A panel's chord; none: Sol's defaults for its place.
@@ -574,6 +587,9 @@ impl SolState {
                 panel.active = active;
             }
             panel.pinned = saved.pinned;
+            if let Some(alpha) = saved.faded_alpha {
+                panel.faded_alpha = alpha.max(MIN_FADED_ALPHA);
+            }
         }
         Rc::new(RefCell::new(state))
     }
@@ -1227,12 +1243,14 @@ impl Host {
         let mut file = StateFile::default();
         let s = self.state.borrow();
         for p in &s.panels {
-            if !p.active.is_empty() || p.pinned {
+            let faded_alpha = (p.faded_alpha != FADED_ALPHA).then_some(p.faded_alpha);
+            if !p.active.is_empty() || p.pinned || faded_alpha.is_some() {
                 file.panels.insert(
                     p.place,
                     PanelState {
                         active: (!p.active.is_empty()).then(|| p.active.clone()),
                         pinned: p.pinned,
+                        faded_alpha,
                     },
                 );
             }
@@ -1561,6 +1579,33 @@ impl Host {
                 }
                 self.panel(place).root.update(cx, |_, cx| cx.notify());
                 self.save_state(cx);
+            }
+            Command::SetPanelFadedAlpha(place, alpha) => {
+                let alpha = alpha.max(MIN_FADED_ALPHA);
+                let hwnd = {
+                    let mut s = self.state.borrow_mut();
+                    let p = s.panel_mut(place);
+                    p.faded_alpha = alpha;
+                    p.previewing = true;
+                    let hwnd = p.hwnd;
+                    s.revision.bump();
+                    hwnd
+                };
+                if let Some(hwnd) = hwnd {
+                    win::set_alpha(hwnd, Some(alpha));
+                }
+                self.panel(place).root.update(cx, |_, cx| cx.notify());
+            }
+            Command::EndFadePreview(place) => {
+                let opaque = {
+                    let mut s = self.state.borrow_mut();
+                    let p = s.panel_mut(place);
+                    let was = std::mem::take(&mut p.previewing);
+                    (was && !p.faded).then_some(p.hwnd).flatten()
+                };
+                if let Some(hwnd) = opaque {
+                    win::set_alpha(hwnd, None);
+                }
             }
             Command::FocusPanel(place) => {
                 let Some(hwnd) = self.state.borrow().panel(place).hwnd else {
@@ -1919,7 +1964,7 @@ impl Host {
         let foreground = win::foreground();
         let mut any = false;
         for place in Place::ALL {
-            let (hwnd, fade, faded) = {
+            let (hwnd, fade, faded, alpha) = {
                 let s = self.state.borrow();
                 let p = s.panel(place);
                 let Some(hwnd) = p.hwnd else { continue };
@@ -1927,10 +1972,11 @@ impl Host {
                     hwnd,
                     p.shown && p.pinned && foreground != Some(hwnd),
                     p.faded,
+                    p.faded_alpha,
                 )
             };
             if fade != faded {
-                win::set_faded(hwnd, fade.then_some(FADED_ALPHA));
+                win::set_alpha(hwnd, fade.then_some(alpha));
                 self.state.borrow_mut().panel_mut(place).faded = fade;
             }
             if fade {
@@ -2060,8 +2106,11 @@ fn spawn_tray_loop(host: Rc<Host>, tray: Arc<Tray>, cx: &mut App) {
     .detach();
 }
 
-/// A faded panel's opacity, out of 255.
-const FADED_ALPHA: u8 = 153;
+/// A faded panel's opacity until its slider moves, out of 255 (50%).
+const FADED_ALPHA: u8 = 128;
+/// The least a faded panel's opacity goes down to (20%), so that it never
+/// disappears with only its focus button to bring it back.
+pub const MIN_FADED_ALPHA: u8 = 51;
 
 /// Whether the pointer is over `bounds`, logical px in `hwnd`'s client area,
 /// which for a borderless panel is the whole window.

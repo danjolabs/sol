@@ -756,9 +756,8 @@ mod imp {
         }
     }
 
-    /// Fades the window to `alpha` and lets clicks go through it to what is
-    /// below, or (`None`) makes it opaque and clickable again.
-    pub fn set_faded(h: NativeHandle, alpha: Option<u8>) {
+    /// Draws the window at `alpha`, or (`None`) opaque and clickable again.
+    pub fn set_alpha(h: NativeHandle, alpha: Option<u8>) {
         use windows_sys::Win32::UI::WindowsAndMessaging::{
             GWL_EXSTYLE, GetWindowLongPtrW, LWA_ALPHA, SetLayeredWindowAttributes,
             SetWindowLongPtrW, WS_EX_LAYERED, WS_EX_TRANSPARENT,
@@ -767,7 +766,7 @@ mod imp {
             let ex = GetWindowLongPtrW(hwnd(h), GWL_EXSTYLE) as u32;
             match alpha {
                 Some(alpha) => {
-                    let ex = ex | WS_EX_LAYERED | WS_EX_TRANSPARENT;
+                    let ex = ex | WS_EX_LAYERED;
                     SetWindowLongPtrW(hwnd(h), GWL_EXSTYLE, ex as isize);
                     SetLayeredWindowAttributes(hwnd(h), 0, alpha, LWA_ALPHA);
                 }
@@ -779,7 +778,7 @@ mod imp {
         }
     }
 
-    /// For a faded window: whether clicks go through it. Windows passes the
+    /// For a window drawn at an alpha: whether clicks go through it. Windows passes the
     /// pointer through `WS_EX_TRANSPARENT` only on a layered window.
     pub fn set_click_through(h: NativeHandle, on: bool) {
         use windows_sys::Win32::UI::WindowsAndMessaging::{
@@ -860,7 +859,7 @@ mod imp {
     }
     pub fn set_rect(_: NativeHandle, _: Rect) {}
     pub fn set_topmost(_: NativeHandle, _: bool) {}
-    pub fn set_faded(_: NativeHandle, _: Option<u8>) {}
+    pub fn set_alpha(_: NativeHandle, _: Option<u8>) {}
     pub fn set_click_through(_: NativeHandle, _: bool) {}
     pub fn cursor_pos() -> Option<(i32, i32)> {
         None

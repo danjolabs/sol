@@ -1,15 +1,17 @@
-//! Controls shared by Sol's Settings page and the tools' own settings: rows,
-//! groups, switches, steppers, segments and buttons; and `theme.rs`, Sol's colours.
+//! Controls shared by Sol's Settings page, the tools' own settings and the
+//! action bars: rows, groups, switches, steppers, sliders, segments and
+//! buttons; and `theme.rs`, Sol's colours.
 
 pub mod theme;
 
-use std::rc::Rc;
+use std::{cell::Cell, rc::Rc};
 
 use gpui_kit::{
-    AnyElement, AnyView, App, AppContext as _, ClickEvent, Context, FontWeight,
-    InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _, px,
-    rgb, rgba,
+    AnyElement, AnyView, App, AppContext as _, Bounds, ClickEvent, Context, CursorStyle,
+    DragMoveEvent, EmptyView, FontWeight, InteractiveElement as _, IntoElement, MouseButton,
+    MouseDownEvent, ParentElement as _, Pixels, Render, SharedString,
+    StatefulInteractiveElement as _, Styled as _, Window, canvas, div, prelude::FluentBuilder as _,
+    px, rgb, rgba,
 };
 
 /// Rows in a rounded box, under an optional title and hint.
@@ -208,6 +210,103 @@ pub fn stepper(id: String, value: f32, steps: Steps, on_change: OnChange) -> Any
             // Segoe Fluent Icons: Undo.
             button("reset", "\u{E7A7}", true, steps.reset, value != steps.reset)
                 .tooltip(tip(reset)),
+        )
+        .into_any_element()
+}
+
+/// Length of a slider's track, logical px.
+const SLIDER_WIDTH: f32 = 80.;
+const THUMB: f32 = 10.;
+
+/// What a slider's drag carries: the slider's id, so that only it follows.
+struct SliderDrag(SharedString);
+
+/// A horizontal slider over 0–1 in steps of `step`: a press sets the value
+/// where it lands, and a drag from there follows the pointer, both snapped
+/// to a step. `on_change` gets the new value, and
+/// `on_release` is called on any release of the left button, held or not.
+pub fn slider(
+    id: impl Into<SharedString>,
+    value: f32,
+    step: f32,
+    on_change: impl Fn(f32, &mut Window, &mut App) + 'static,
+    on_release: impl Fn(&mut Window, &mut App) + 'static,
+) -> AnyElement {
+    let id = id.into();
+    let value = value.clamp(0., 1.);
+    let on_change = Rc::new(on_change);
+    let on_release = Rc::new(on_release);
+    let track = Rc::new(Cell::new(Bounds::<Pixels>::default()));
+    let at = move |track: &Cell<Bounds<Pixels>>, x: Pixels| {
+        let b = track.get();
+        let value = f32::from(x - b.origin.x) / f32::from(b.size.width).max(1.);
+        ((value / step).round() * step).clamp(0., 1.)
+    };
+    div()
+        .id(id.clone())
+        .w(px(SLIDER_WIDTH + THUMB))
+        .h_full()
+        .px(px(THUMB / 2.))
+        .flex()
+        .flex_none()
+        .items_center()
+        .cursor(CursorStyle::PointingHand)
+        .on_mouse_down(MouseButton::Left, {
+            let (on_change, track) = (on_change.clone(), track.clone());
+            move |event: &MouseDownEvent, window, cx| {
+                on_change(at(&track, event.position.x), window, cx);
+                cx.stop_propagation();
+            }
+        })
+        .on_mouse_up(MouseButton::Left, {
+            let on_release = on_release.clone();
+            move |_, window, cx| on_release(window, cx)
+        })
+        .on_mouse_up_out(MouseButton::Left, move |_, window, cx| {
+            on_release(window, cx)
+        })
+        .on_drag(SliderDrag(id.clone()), |_, _, _, cx| cx.new(|_| EmptyView))
+        .on_drag_move({
+            let (id, track) = (id.clone(), track.clone());
+            move |event: &DragMoveEvent<SliderDrag>, window, cx| {
+                if event.drag(cx).0 == id {
+                    on_change(at(&track, event.event.position.x), window, cx);
+                }
+            }
+        })
+        .child(
+            div()
+                .relative()
+                .w(px(SLIDER_WIDTH))
+                .h(px(4.))
+                .rounded(px(2.))
+                .bg(rgb(theme::BORDER))
+                .child(
+                    canvas(move |bounds, _, _| track.set(bounds), |_, _, _, _| {})
+                        .absolute()
+                        .size_full(),
+                )
+                .child(
+                    div()
+                        .absolute()
+                        .left_0()
+                        .top_0()
+                        .h_full()
+                        .w(px(SLIDER_WIDTH * value))
+                        .rounded(px(2.))
+                        .bg(rgb(theme::MUTED)),
+                )
+                .child(
+                    div()
+                        .absolute()
+                        .top(px(2. - THUMB / 2.))
+                        .left(px(SLIDER_WIDTH * value - THUMB / 2.))
+                        .size(px(THUMB))
+                        .rounded(px(THUMB / 2.))
+                        .bg(rgb(theme::BACKGROUND))
+                        .border_1()
+                        .border_color(rgb(theme::MUTED)),
+                ),
         )
         .into_any_element()
 }

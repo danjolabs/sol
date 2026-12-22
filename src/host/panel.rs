@@ -5,7 +5,7 @@
 use std::{cell::Cell, collections::HashMap, rc::Rc};
 
 use gpui_kit::{
-    AnyElement, AppContext as _, Bounds, Context, CursorStyle, DragMoveEvent, EmptyView,
+    AnyElement, App, AppContext as _, Bounds, Context, CursorStyle, DragMoveEvent, EmptyView,
     FocusHandle, InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton,
     ParentElement as _, Pixels, Render, SharedString, StatefulInteractiveElement as _, Styled as _,
     Window, canvas, div, prelude::FluentBuilder as _, px, rgb,
@@ -15,7 +15,10 @@ use super::{
     Command, Place, Shared,
     tool_window::{action_bar, icon_button, pin_button},
 };
-use crate::{platform::win, tools::ToolView};
+use crate::{platform::win, tools::ToolView, ui};
+
+/// The opacity slider moves in steps of 5%.
+const OPACITY_STEP: f32 = 0.05;
 
 /// Grab area of a resize handle, logical px.
 const HANDLE: f32 = 6.;
@@ -202,6 +205,48 @@ impl PanelRoot {
             .into_any_element()
     }
 
+    /// Sets the panel's opacity while faded, showing it while held: a focused
+    /// panel is otherwise opaque.
+    fn opacity_slider(&self, alpha: u8) -> AnyElement {
+        let place = self.place;
+        let state = self.state.clone();
+        let on_change = move |value: f32, _: &mut Window, _: &mut App| {
+            let alpha = (value * 255.).round() as u8;
+            state
+                .borrow_mut()
+                .push(Command::SetPanelFadedAlpha(place, alpha))
+        };
+        let state = self.state.clone();
+        let on_release = move |_: &mut Window, _: &mut App| {
+            let mut s = state.borrow_mut();
+            if s.panel(place).previewing {
+                s.push(Command::EndFadePreview(place));
+            }
+        };
+        let percent = (f32::from(alpha) / 2.55).round();
+        div()
+            .h_full()
+            .flex()
+            .items_center()
+            .gap(px(4.))
+            .child(ui::slider(
+                "opacity",
+                percent / 100.,
+                OPACITY_STEP,
+                on_change,
+                on_release,
+            ))
+            // Wide enough for "100%", so the bar doesn't shift as it changes.
+            .child(
+                div()
+                    .w(px(30.))
+                    .text_size(px(11.))
+                    .text_color(rgb(MUTED))
+                    .child(format!("{percent}%")),
+            )
+            .into_any_element()
+    }
+
     /// Arms the panel when it becomes the active window (summoned taking focus,
     /// or clicked into), and closes an armed one when it stops being active.
     pub fn activation_changed(&mut self, window: &mut Window, _cx: &mut Context<Self>) {
@@ -240,6 +285,7 @@ impl Render for PanelRoot {
         let active = panel.active.clone();
         let flush = panel.flush();
         let pinned = panel.pinned;
+        let faded_alpha = panel.faded_alpha;
         drop(s);
         if !pinned {
             self.focus_button.set(None);
@@ -347,19 +393,17 @@ impl Render for PanelRoot {
                 }
             }))
             .child(action_bar(
-                cfg!(windows)
-                    .then(|| {
-                        let focus = pinned.then(|| self.focus_button(cx));
-                        let state = state.clone();
-                        let pin = pin_button(pinned, move |_, _, _| {
-                            state
-                                .borrow_mut()
-                                .push(Command::SetPanelPinned(place, !pinned))
-                        });
-                        focus.into_iter().chain([pin])
-                    })
+                (cfg!(windows) && pinned)
+                    .then(|| [self.focus_button(cx), self.opacity_slider(faded_alpha)])
                     .into_iter()
                     .flatten(),
+                cfg!(windows).then(|| {
+                    pin_button(pinned, move |_, _, _| {
+                        state
+                            .borrow_mut()
+                            .push(Command::SetPanelPinned(place, !pinned))
+                    })
+                }),
             ))
             .children(handles)
     }

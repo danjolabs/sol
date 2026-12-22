@@ -52,6 +52,9 @@ pub struct PanelState {
     /// Stays up when it loses the focus.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub pinned: bool,
+    /// Its opacity while faded, out of 255; none: Sol's default.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub faded_alpha: Option<u8>,
 }
 
 fn path() -> PathBuf {
@@ -120,6 +123,7 @@ mod tests {
             PanelState {
                 active: Some("scratchpad".into()),
                 pinned: true,
+                faded_alpha: Some(100),
             },
         );
         file.tools.insert(
@@ -134,6 +138,7 @@ mod tests {
             Some("scratchpad")
         );
         assert!(back.panels[&Place::Left].pinned);
+        assert_eq!(back.panels[&Place::Left].faded_alpha, Some(100));
         assert_eq!(back.tools["browser"]["url"], "https://example.com");
     }
 
