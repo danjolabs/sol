@@ -7,14 +7,14 @@ use std::{cell::Cell, collections::HashMap, rc::Rc};
 use gpui_kit::{
     AnyElement, App, AppContext as _, Bounds, Context, CursorStyle, DragMoveEvent, EmptyView,
     FocusHandle, InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton,
-    ParentElement as _, Pixels, Render, SharedString, StatefulInteractiveElement as _, Styled as _,
-    Window, canvas, div, prelude::FluentBuilder as _, px, rgb,
+    ParentElement as _, Pixels, Point, Render, SharedString, StatefulInteractiveElement as _,
+    Styled as _, Window, canvas, div, prelude::FluentBuilder as _, px, rgb,
 };
 
 use sol_core::{Place, ToolView, ui};
 
 use super::{
-    Command, Shared,
+    Command, HIDEABLE, Shared,
     tool_window::{action_bar, icon_button, pin_button},
 };
 use crate::platform::win;
@@ -54,6 +54,21 @@ struct Drag {
     scale: f32,
 }
 
+/// The size that puts a panel's dragged edge under the pointer, which is at
+/// `at` in its window of size `now`. The opposite edge stays; a center panel's
+/// side edges move together.
+fn dragged_size(place: Place, edge: Edge, now: (f32, f32), at: (f32, f32)) -> (f32, f32) {
+    let ((w, h), (x, y)) = (now, at);
+    match edge {
+        Edge::Left if place.is_side() => (w - x, h),
+        Edge::Right if place.is_side() => (x, h),
+        Edge::Left => (w - 2. * x, h),
+        Edge::Right => (2. * x - w, h),
+        Edge::Top => (w, h - y),
+        Edge::Bottom => (w, y),
+    }
+}
+
 /// The edges a panel can be resized from: those facing the desktop. A
 /// center panel grows both ways from its side edges.
 fn edges(place: Place) -> &'static [Edge] {
@@ -72,6 +87,9 @@ pub struct PanelRoot {
     pub views: HashMap<String, Rc<dyn ToolView>>,
     focus: FocusHandle,
     drag: Option<Drag>,
+    /// The edge being dragged where the pointer's place on the screen isn't
+    /// known (Wayland), only its place in the window.
+    dragged_edge: Option<Edge>,
     /// Where the focus button was last drawn, logical px in the window.
     pub focus_button: Rc<Cell<Option<Bounds<Pixels>>>>,
 }
@@ -84,6 +102,7 @@ impl PanelRoot {
             views: HashMap::new(),
             focus: cx.focus_handle(),
             drag: None,
+            dragged_edge: None,
             focus_button: Rc::default(),
         }
     }
@@ -93,6 +112,10 @@ impl PanelRoot {
     }
 
     fn start_resize(&mut self, edge: Edge) {
+        if !HIDEABLE {
+            self.dragged_edge = Some(edge);
+            return;
+        }
         let s = self.state.borrow();
         let panel = s.panel(self.place);
         let (Some(hwnd), Some(cursor)) = (panel.hwnd, win::cursor_pos()) else {
@@ -131,9 +154,30 @@ impl PanelRoot {
         panel.apply_dock();
     }
 
+    /// Follows the pointer by its place in the window.
+    fn resize_to_pointer(&mut self, at: Point<Pixels>, window: &mut Window) {
+        let Some(edge) = self.dragged_edge else {
+            return;
+        };
+        let now = window.viewport_size();
+        let (width, height) = dragged_size(
+            self.place,
+            edge,
+            (f32::from(now.width), f32::from(now.height)),
+            (f32::from(at.x), f32::from(at.y)),
+        );
+        let size = {
+            let mut s = self.state.borrow_mut();
+            let panel = s.panel_mut(self.place);
+            panel.set_size(width, height);
+            panel.surface_size()
+        };
+        window.resize(size);
+    }
+
     /// Ends a resize and saves the size.
     fn end_resize(&mut self) {
-        if self.drag.take().is_none() {
+        if self.drag.take().is_none() && self.dragged_edge.take().is_none() {
             return;
         }
         let (width, height) = {
@@ -321,7 +365,10 @@ impl Render for PanelRoot {
             })
             .relative()
             .on_drag_move(
-                cx.listener(|this, _: &DragMoveEvent<Resize>, _, _| this.resize_to_cursor()),
+                cx.listener(|this, event: &DragMoveEvent<Resize>, window, _| {
+                    this.resize_to_cursor();
+                    this.resize_to_pointer(event.event.position, window);
+                }),
             )
             .on_mouse_up(
                 MouseButton::Left,
@@ -399,7 +446,7 @@ impl Render for PanelRoot {
                     .then(|| [self.focus_button(cx), self.opacity_slider(faded_alpha)])
                     .into_iter()
                     .flatten(),
-                cfg!(windows).then(|| {
+                cfg!(any(windows, target_os = "linux")).then(|| {
                     pin_button(pinned, move |_, _, _| {
                         state
                             .borrow_mut()
@@ -408,5 +455,24 @@ impl Render for PanelRoot {
                 }),
             ))
             .children(handles)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_dragged_edge_follows_the_pointer() {
+        let now = (400., 700.);
+        let size = |place, edge, at| dragged_size(place, edge, now, at);
+        assert_eq!(size(Place::Left, Edge::Right, (450., 9.)), (450., 700.));
+        // Left of the window, so wider.
+        assert_eq!(size(Place::Right, Edge::Left, (-50., 9.)), (450., 700.));
+        assert_eq!(size(Place::Top, Edge::Bottom, (9., 750.)), (400., 750.));
+        assert_eq!(size(Place::Bottom, Edge::Top, (9., -50.)), (400., 750.));
+        // Both sides of a center panel move.
+        assert_eq!(size(Place::Top, Edge::Right, (425., 9.)), (450., 700.));
+        assert_eq!(size(Place::Top, Edge::Left, (-25., 9.)), (450., 700.));
     }
 }

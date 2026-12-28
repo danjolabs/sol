@@ -10,7 +10,10 @@ use gpui_kit::{
     WindowOptions, div, point, prelude::FluentBuilder as _, px, rgb, rgba, size,
 };
 
-use sol_core::{ToolView, WindowType, ui::theme};
+use sol_core::{
+    ToolView, WindowType,
+    ui::{self, theme},
+};
 
 use super::{
     Command, Panel, Shared,
@@ -124,7 +127,7 @@ pub(super) fn icon_button(id: &'static str, glyph: &'static str, on: bool) -> St
                 .bg(rgba(theme::HOVER))
                 .text_color(rgb(theme::FOREGROUND))
         })
-        .child(glyph)
+        .child(ui::icon(glyph))
 }
 
 /// The action bar's pin; `on_click` flips `pinned`.
@@ -139,7 +142,7 @@ pub(super) fn pin_button(
         .into_any_element()
 }
 
-/// Opened hidden; `ToolRoot` draws the title bar. Maximized and fullscreen are
+/// Opened hidden where the system can; `ToolRoot` draws the title bar. Maximized and fullscreen are
 /// applied when it is first shown: GPUI applies them to a hidden window only
 /// through `activate_window`, which also sends a synthetic Alt press.
 pub fn options(

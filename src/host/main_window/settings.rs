@@ -533,9 +533,11 @@ impl SettingsView {
         );
         let quit = setting_row(
             "Quit Sol",
-            Some(
-                "Closing this window keeps Sol running in the tray. Quitting stops the hotkeys and panels.",
-            ),
+            Some(if cfg!(windows) {
+                "Closing this window keeps Sol running in the tray. Quitting stops the hotkeys and panels."
+            } else {
+                "Closing this window keeps Sol running in the background; run `sol` to open it again."
+            }),
             button("quit", "Quit", true, send(state, Command::Quit)),
             false,
         );
@@ -555,10 +557,23 @@ impl SettingsView {
             "Applies to all of Sol.",
             None,
             vec![
-                group(None, None, vec![startup, capture]).into_any_element(),
-                group(None, None, vec![file, restart, quit]).into_any_element(),
-                group(None, None, vec![version, update]).into_any_element(),
-            ],
+                // Sign-in, capture and the installer are Windows' only so far.
+                cfg!(windows).then(|| group(None, None, vec![startup, capture]).into_any_element()),
+                Some(group(None, None, vec![file, restart, quit]).into_any_element()),
+                Some(
+                    group(
+                        None,
+                        None,
+                        std::iter::once(version)
+                            .chain(cfg!(windows).then_some(update))
+                            .collect(),
+                    )
+                    .into_any_element(),
+                ),
+            ]
+            .into_iter()
+            .flatten()
+            .collect(),
         )
     }
 

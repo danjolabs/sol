@@ -98,6 +98,9 @@ fn parse(version: &str) -> Result<Version, String> {
 /// Downloads the release's installer, checks it against `SHA256SUMS` and
 /// starts it silently. Blocks.
 pub fn install(release: &Release) -> Result<(), String> {
+    if !cfg!(windows) {
+        return Err("releases carry a Windows installer only; build this one from source".into());
+    }
     let dir = std::env::temp_dir()
         .join("sol-update")
         .join(&release.version);

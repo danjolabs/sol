@@ -202,7 +202,14 @@ impl Render for Scratchpad {
             .size_full()
             .flex()
             .flex_col()
-            .child(div().flex_1().min_h_0().p(px(16.)).text_size(px(14.)).child(Textarea::new(&self.editor)))
+            .child(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .p(px(16.))
+                    .text_size(px(14.))
+                    .child(Textarea::new(&self.editor)),
+            )
             .child(
                 div()
                     .flex_none()
@@ -214,7 +221,10 @@ impl Render for Scratchpad {
                     .border_color(rgb(0xe4e4e7))
                     .text_size(px(11.))
                     .text_color(rgb(0x71717a))
-                    .child("Saved to %APPDATA%\\sol\\scratchpad.md · same text as the side panel's scratchpad"),
+                    .child(SharedString::from(format!(
+                        "Saved to {} · same text as the side panel's scratchpad",
+                        self.store.borrow().path.display()
+                    ))),
             )
     }
 }

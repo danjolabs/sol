@@ -834,17 +834,21 @@ mod imp {
 #[cfg(not(windows))]
 mod imp {
     use super::*;
+
+    /// Wayland leaves global hotkeys to the compositor.
+    const NO_HOTKEYS: &str = "bind a key to `sol --sol panel/<place>/toggle` in your compositor";
+
     pub fn spawn_win_thread(
         slots: Vec<(Vec<Chord>, Arc<Hotkey>)>,
         _tray: Arc<Tray>,
     ) -> Vec<Result<Chord, String>> {
         let _ = &TRAY_HWND;
-        vec![Err("global hotkeys are Windows-only".into()); slots.len()]
+        vec![Err(NO_HOTKEYS.into()); slots.len()]
     }
     pub fn remove_tray() {}
     pub fn rebind(_: usize, _: Vec<Chord>) -> Result<Option<Chord>, String> {
         let _ = &HOTKEY_REQUESTS;
-        Err("global hotkeys are Windows-only".into())
+        Err(NO_HOTKEYS.into())
     }
     pub fn pause_hotkeys(_: bool) {}
     pub fn foreground() -> Option<NativeHandle> {
@@ -861,8 +865,11 @@ mod imp {
     }
     pub fn show(_: NativeHandle, _: bool) {}
     pub fn hide(_: NativeHandle) {}
-    pub fn open_folder(_: &std::path::Path) -> std::io::Result<()> {
-        Err(std::io::Error::other("opening a folder is Windows-only"))
+    pub fn open_folder(path: &std::path::Path) -> std::io::Result<()> {
+        let mut opener = std::process::Command::new("xdg-open").arg(path).spawn()?;
+        // Waited for, so it doesn't stay behind as a zombie.
+        std::thread::spawn(move || opener.wait());
+        Ok(())
     }
     pub fn is_visible(_: NativeHandle) -> bool {
         false

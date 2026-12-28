@@ -15,7 +15,8 @@ fn main() {
     let Ok(exe) = std::env::current_exe() else {
         return;
     };
-    let mut command = std::process::Command::new(exe.with_file_name("sol.exe"));
+    let sol = format!("sol{}", std::env::consts::EXE_SUFFIX);
+    let mut command = std::process::Command::new(exe.with_file_name(sol));
     command.arg(&url);
     #[cfg(windows)]
     {

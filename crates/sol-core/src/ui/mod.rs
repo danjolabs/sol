@@ -132,6 +132,25 @@ pub struct Steps {
     pub reset: f32,
 }
 
+/// What to draw for a Segoe Fluent Icons glyph: the font comes with Windows
+/// only, so elsewhere a character that common fonts have.
+pub fn icon(glyph: &'static str) -> &'static str {
+    if cfg!(windows) {
+        return glyph;
+    }
+    match glyph {
+        "\u{E8BB}" => "✕",
+        "\u{E718}" => "○",
+        "\u{E77A}" => "●",
+        "\u{E7A7}" => "↺",
+        "\u{E72B}" => "←",
+        "\u{E72A}" => "→",
+        "\u{E72C}" => "↻",
+        "\u{E80F}" => "⌂",
+        other => other,
+    }
+}
+
 /// What a stepper calls with its new value.
 pub type OnChange = Rc<dyn Fn(f32, &mut App)>;
 
@@ -168,7 +187,7 @@ pub fn stepper(id: String, value: f32, steps: Steps, on_change: OnChange) -> Any
                         .border_color(rgb(theme::BORDER))
                 }
             })
-            .child(glyph)
+            .child(self::icon(glyph))
     };
     let range = format!("{}–{}", steps.min, steps.max);
     let reset = format!("Reset to {}", steps.reset);

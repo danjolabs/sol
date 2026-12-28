@@ -4,6 +4,7 @@
 //!
 //! - `panel.rs`: a panel window's root view.
 //! - `tool_window.rs`: a `normal` tool's window.
+//! - `window_slot.rs`: the window of a panel or a `normal` tool.
 //! - `main_window/`: the main window and its Settings page.
 //! - `files/`: `settings.json` and `state.json`.
 //! - `control.rs`, `control_client.rs`: `sol://` URLs and the control pipe.
@@ -15,6 +16,7 @@ mod main_window;
 mod panel;
 mod tool_window;
 mod update;
+mod window_slot;
 
 use std::{
     cell::{Cell, RefCell},
@@ -26,8 +28,9 @@ use std::{
 };
 
 use gpui_kit::{
-    AnyWindowHandle, App, AppContext as _, AsyncApp, Bounds, Entity, Task, TitlebarOptions,
-    WindowBackgroundAppearance, WindowBounds, WindowOptions, point, px, size,
+    AnyWindowHandle, App, AppContext as _, AsyncApp, Bounds, Entity, Pixels, QuitMode, Size, Task,
+    TitlebarOptions, WindowBackgroundAppearance, WindowBounds, WindowKind, WindowOptions, point,
+    px, size,
 };
 use serde_json::{Value, json};
 use sol_core::{Place, Revision, Tool, WindowType, data_dir};
@@ -46,6 +49,12 @@ use files::{
 use panel::PanelRoot;
 use tool_window::ToolRoot;
 use update::UpdateStatus;
+use window_slot::WindowSlot;
+
+/// Whether a window can be hidden and shown again. Wayland has no such thing:
+/// there a panel's or tool's window, with its tools' views, exists only while
+/// it shows. What a tool must keep is in the tool, not in its view.
+const HIDEABLE: bool = cfg!(windows);
 
 /// A panel's size and margin limits, and its default size (logical px).
 #[derive(Clone, Copy)]
@@ -292,6 +301,17 @@ impl Panel {
                 }
             }
         }
+    }
+
+    /// The size to ask the compositor for, which stretches a side panel
+    /// between the edges it is anchored to when its height is 0.
+    pub fn surface_size(&self) -> Size<Pixels> {
+        let height = if self.place.is_side() {
+            0.
+        } else {
+            self.height
+        };
+        size(px(self.width), px(height))
     }
 
     /// Touching the screen edge it sits on, so it only needs a border on the
@@ -647,7 +667,7 @@ impl SolState {
 
 /// One panel window.
 pub struct PanelHost {
-    pub window: AnyWindowHandle,
+    window: WindowSlot,
     pub root: Entity<PanelRoot>,
     hotkey: Arc<Hotkey>,
 }
@@ -655,7 +675,7 @@ pub struct PanelHost {
 /// A `normal` tool's window.
 pub struct ToolWindow {
     id: String,
-    window: AnyWindowHandle,
+    window: WindowSlot,
     root: Entity<ToolRoot>,
     hwnd: Option<NativeHandle>,
     /// Until it is first shown, `state.json`'s window state for it stands.
@@ -723,6 +743,51 @@ fn panel_options(cx: &App) -> WindowOptions {
     }
 }
 
+/// A panel's window where it opens already shown: docked by the compositor,
+/// over the other windows and clear of bars.
+fn shown_panel_options(panel: &Panel, cx: &App) -> WindowOptions {
+    let bounds = Bounds::new(point(px(0.), px(0.)), panel.surface_size());
+    WindowOptions {
+        window_bounds: Some(WindowBounds::Windowed(bounds)),
+        kind: docked_kind(panel),
+        focus: true,
+        show: true,
+        ..panel_options(cx)
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn docked_kind(panel: &Panel) -> WindowKind {
+    use gpui_kit::layer_shell::{Anchor, KeyboardInteractivity, Layer, LayerShellOptions};
+
+    let (x, y) = (px(panel.margin_x), px(panel.margin_y));
+    let none = px(0.);
+    // Margins: top, right, bottom, left.
+    let (anchor, margin) = match panel.place {
+        Place::Left => (Anchor::TOP | Anchor::BOTTOM | Anchor::LEFT, (y, none, y, x)),
+        Place::Right => (
+            Anchor::TOP | Anchor::BOTTOM | Anchor::RIGHT,
+            (y, x, y, none),
+        ),
+        Place::Top => (Anchor::TOP, (y, none, none, none)),
+        Place::Bottom => (Anchor::BOTTOM, (none, none, y, none)),
+    };
+    WindowKind::LayerShell(LayerShellOptions {
+        // Compositor rules (no screen sharing, blur) name the panels by it.
+        namespace: "sol-panel".into(),
+        layer: Layer::Top,
+        anchor,
+        margin: Some(margin),
+        keyboard_interactivity: KeyboardInteractivity::OnDemand,
+        ..Default::default()
+    })
+}
+
+#[cfg(not(target_os = "linux"))]
+fn docked_kind(_: &Panel) -> WindowKind {
+    WindowType::Popup.into()
+}
+
 /// Starts the tools, opens the main window, the hidden panel windows and the
 /// `normal` tools' hidden windows, then loads the enabled tools, registers the
 /// hotkeys, serves the control pipe and starts the loops. `startup_command`
@@ -738,6 +803,10 @@ pub fn start(state: Shared, mut tools: Vec<Tool>, startup_command: Option<String
     // (Windows open in the order they are asked for.)
     let tools = Rc::new(tools);
     let opening_main = open_main_window(&state, &tools, cx);
+    if !HIDEABLE {
+        // Closing the main window leaves no window at all when no panel shows.
+        cx.set_quit_mode(QuitMode::Explicit);
+    }
     let opening_panels = Place::ALL.map(|place| open_panel(&state, place, cx));
     let normal: Vec<String> = state
         .borrow()
@@ -790,6 +859,15 @@ fn open_tool_window(state: &Shared, id: String, cx: &mut App) -> Task<Option<Too
         (tool.name.clone(), bounds, display_id)
     };
     let root = cx.new(|cx| ToolRoot::new(state.clone(), id.clone(), title.clone().into(), cx));
+    if !HIDEABLE {
+        return Task::ready(Some(ToolWindow {
+            id,
+            window: WindowSlot::default(),
+            root,
+            hwnd: None,
+            shown_once: Cell::new(false),
+        }));
+    }
     let view = root.clone();
     let (closing_state, closing_id) = (state.clone(), id.clone());
     let opening = cx.open_window(
@@ -837,7 +915,7 @@ fn open_tool_window(state: &Shared, id: String, cx: &mut App) -> Task<Option<Too
             }
             Some(ToolWindow {
                 id,
-                window,
+                window: WindowSlot::new(window),
                 root,
                 hwnd,
                 shown_once: Cell::new(false),
@@ -849,6 +927,13 @@ fn open_tool_window(state: &Shared, id: String, cx: &mut App) -> Task<Option<Too
 /// Opens a (hidden) panel window and docks it.
 fn open_panel(state: &Shared, place: Place, cx: &mut App) -> Task<PanelHost> {
     let root = cx.new(|cx| PanelRoot::new(state.clone(), place, cx));
+    if !HIDEABLE {
+        return Task::ready(PanelHost {
+            window: WindowSlot::default(),
+            root,
+            hotkey: Arc::new(Hotkey::default()),
+        });
+    }
     let view = root.clone();
     let opening = cx.open_window(panel_options(cx), move |window, cx| {
         view.update(cx, |_, cx| {
@@ -876,7 +961,7 @@ fn open_panel(state: &Shared, place: Place, cx: &mut App) -> Task<PanelHost> {
             panel.hwnd = hwnd;
             panel.apply_dock();
             PanelHost {
-                window,
+                window: WindowSlot::new(window),
                 root,
                 hotkey: Arc::new(Hotkey::default()),
             }
@@ -1113,7 +1198,7 @@ impl Host {
     fn save_state(&self, cx: &mut App) {
         for tw in &self.tool_windows {
             if tw.shown_once.get()
-                && let Ok(bounds) = tw.window.update(cx, |_, window, _| window.window_bounds())
+                && let Some(bounds) = tw.window.update(cx, |window, _| window.window_bounds())
             {
                 self.state
                     .borrow_mut()
@@ -1177,8 +1262,13 @@ impl Host {
             MainWindow::Closed => None,
         };
         let hwnd = existing.and_then(|w| {
-            w.update(cx, |_, window, _| native::native_handle(window))
-                .ok()
+            w.update(cx, |_, window, _| {
+                if !cfg!(windows) {
+                    window.activate_window();
+                }
+                native::native_handle(window)
+            })
+            .ok()
         });
         match hwnd {
             Some(hwnd) => {
@@ -1206,7 +1296,7 @@ impl Host {
     fn redraw(&self, place: Place, cx: &mut App) {
         let panel = self.panel(place);
         panel.root.update(cx, |_, cx| cx.notify());
-        let _ = panel.window.update(cx, |_, window, _| window.refresh());
+        panel.window.update(cx, |window, _| window.refresh());
     }
 
     fn load_enabled(&self, cx: &mut App) {
@@ -1224,7 +1314,8 @@ impl Host {
         self.sync_roots(cx);
     }
 
-    /// Puts a tool's view in its panel.
+    /// Puts a tool's view in its panel, or leaves it to the panel's window
+    /// when that opens.
     fn load(&self, id: &str, cx: &mut App) {
         let Some(info) = self.state.borrow().tool(id).cloned() else {
             return;
@@ -1239,7 +1330,7 @@ impl Host {
             WindowType::Popup => {
                 let panel = self.panel(info.place);
                 let root = panel.root.clone();
-                let _ = panel.window.update(cx, |_, window, cx| {
+                panel.window.update(cx, |window, cx| {
                     let view = (tool.view)(window, cx);
                     root.update(cx, |root, cx| {
                         root.views.insert(id.to_string(), view);
@@ -1254,7 +1345,7 @@ impl Host {
                     return;
                 };
                 let root = tw.root.clone();
-                let _ = tw.window.update(cx, |_, window, cx| {
+                tw.window.update(cx, |window, cx| {
                     let view = (tool.view)(window, cx);
                     root.update(cx, |root, cx| {
                         root.view = Some(view);
@@ -1287,6 +1378,7 @@ impl Host {
                 if let Some(hwnd) = info.hwnd {
                     win::hide(hwnd);
                 }
+                self.close_tool_window(id, cx);
                 if let Some(tw) = self.tool_window(id) {
                     tw.root.update(cx, |root, cx| {
                         root.view = None;
@@ -1426,8 +1518,14 @@ impl Host {
                 let panel = s.panel_mut(place);
                 panel.set_size(width, height);
                 panel.apply_dock();
+                let size = panel.surface_size();
                 s.revision.bump();
                 s.save_settings();
+                drop(s);
+                if !HIDEABLE {
+                    let window = &self.panel(place).window;
+                    window.update(cx, |window, _| window.resize(size));
+                }
             }
             Command::SetMargins {
                 place,
@@ -1505,7 +1603,7 @@ impl Host {
                 win::bring_to_front(hwnd);
                 let panel = self.panel(place);
                 let root = panel.root.clone();
-                let _ = panel.window.update(cx, |_, window, cx| {
+                panel.window.update(cx, |window, cx| {
                     root.update(cx, |root, cx| root.focus_active(window, cx));
                 });
             }
@@ -1527,6 +1625,10 @@ impl Host {
             }
             Command::SetHideFromCapture(on) => {
                 let mut s = self.state.borrow_mut();
+                if !cfg!(windows) {
+                    s.log("hiding from screen capture is up to the compositor's rules here");
+                    return;
+                }
                 s.hide_from_capture = on;
                 let windows = s
                     .panels
@@ -1800,6 +1902,7 @@ impl Host {
                     win::hide(hwnd);
                 }
                 self.sync_tools(cx);
+                self.close_tool_window(id, cx);
                 self.state.borrow().revision.bump();
             }
         }
@@ -1830,6 +1933,10 @@ impl Host {
                 panel.shown && panel.active == id
             }
             // A window that took focus and lost it comes back to the front instead.
+            WindowType::Normal if !HIDEABLE => self.tool_window(id).is_some_and(|tw| {
+                let active = tw.window.update(cx, |window, _| window.is_window_active());
+                active.is_some_and(|active| active || !info.takes_focus)
+            }),
             WindowType::Normal => info.hwnd.is_some_and(|hwnd| {
                 win::is_visible(hwnd)
                     && !win::is_minimized(hwnd)
@@ -1849,6 +1956,10 @@ impl Host {
         let Some(tw) = self.tool_window(id) else {
             return;
         };
+        if !HIDEABLE {
+            self.open_shown_tool_window(tw, cx);
+            return;
+        }
         let Some(hwnd) = tw.hwnd else { return };
         let first = !tw.shown_once.replace(true);
         let mode = if first {
@@ -1858,7 +1969,7 @@ impl Host {
         };
         win::show_window(hwnd, activate, mode == Some(WindowMode::Maximized));
         let root = tw.root.clone();
-        let _ = tw.window.update(cx, |_, window, cx| {
+        tw.window.update(cx, |window, cx| {
             if mode == Some(WindowMode::Fullscreen) {
                 window.toggle_fullscreen();
             }
@@ -1886,7 +1997,7 @@ impl Host {
                     .log(format!("{} is off", place.label()));
                 return;
             }
-            let Some(hwnd) = p.hwnd else { return };
+            let hwnd = p.hwnd;
             if s.usable(place).next().is_none() {
                 drop(s);
                 self.state
@@ -1903,6 +2014,11 @@ impl Host {
             (hwnd, others, s.active_takes_focus(place))
         };
         self.sync_tools(cx);
+        if !HIDEABLE {
+            self.open_shown_panel(place, cx);
+            return;
+        }
+        let Some(hwnd) = hwnd else { return };
         let previous = match win::foreground() {
             Some(fg) if fg == hwnd => None,
             Some(fg) => {
@@ -1969,15 +2085,165 @@ impl Host {
         }
         let panel = self.panel(place);
         let root = panel.root.clone();
-        let _ = panel.window.update(cx, |_, window, cx| {
+        panel.window.update(cx, |window, cx| {
             root.update(cx, |root, cx| root.focus_active(window, cx));
         });
+    }
+
+    /// Opens a panel's window, with its tools' views, where windows can't be
+    /// hidden.
+    fn open_shown_panel(&self, place: Place, cx: &mut App) {
+        let options = {
+            let mut s = self.state.borrow_mut();
+            let p = s.panel_mut(place);
+            p.shown = true;
+            p.armed = false;
+            let options = shown_panel_options(p, cx);
+            s.revision.bump();
+            s.panel_signal.bump();
+            options
+        };
+        let panel = self.panel(place);
+        let (state, tools, root) = (self.state.clone(), self.tools.clone(), panel.root.clone());
+        let opening = panel.window.open(options, cx, move |window, cx| {
+            let (ids, active, takes_focus) = {
+                let s = state.borrow();
+                let ids: Vec<String> = s.usable(place).map(|t| t.id.clone()).collect();
+                (
+                    ids,
+                    s.panel(place).active.clone(),
+                    s.active_takes_focus(place),
+                )
+            };
+            let views: Vec<_> = tools
+                .iter()
+                .filter(|tool| ids.iter().any(|id| id == tool.entry.id))
+                .map(|tool| (tool.entry.id.to_string(), (tool.view)(window, cx)))
+                .collect();
+            for (id, view) in &views {
+                view.set_shown(*id == active, cx);
+            }
+            root.update(cx, |root, cx| {
+                root.views.extend(views);
+                cx.observe_window_activation(window, PanelRoot::activation_changed)
+                    .detach();
+                if takes_focus {
+                    root.focus_active(window, cx);
+                }
+            });
+            // The compositor may close it too, when its screen goes away.
+            let closed = state.clone();
+            window.on_window_should_close(cx, move |_, _| {
+                closed.borrow_mut().push(Command::Dismiss(place));
+                false
+            });
+            root
+        });
+        let state = self.state.clone();
+        cx.spawn(async move |_| {
+            if let Err(error) = opening.await {
+                let mut s = state.borrow_mut();
+                s.panel_mut(place).shown = false;
+                s.log(format!("{} not opened: {error:#}", place.label()));
+                s.revision.bump();
+            }
+        })
+        .detach();
+    }
+
+    /// Opens a `normal` tool's window, with its view, where windows can't be
+    /// hidden; or brings the one that is open to the front.
+    fn open_shown_tool_window(&self, tw: &ToolWindow, cx: &mut App) {
+        let raised = tw.window.update(cx, |window, _| window.activate_window());
+        if raised.is_some() {
+            return;
+        }
+        tw.shown_once.set(true);
+        let id = tw.id.clone();
+        let options = {
+            let s = self.state.borrow();
+            let Some(tool) = s.tool(&id) else { return };
+            let saved = s.windows.get(&id);
+            let (bounds, display_id) = tool_window::placement(saved, s.panel(tool.place), cx);
+            WindowOptions {
+                window_bounds: Some(match saved.map(|w| w.mode) {
+                    Some(WindowMode::Maximized) => WindowBounds::Maximized(bounds),
+                    Some(WindowMode::Fullscreen) => WindowBounds::Fullscreen(bounds),
+                    Some(WindowMode::Windowed) | None => WindowBounds::Windowed(bounds),
+                }),
+                focus: true,
+                show: true,
+                ..tool_window::options(&tool.name, bounds, display_id)
+            }
+        };
+        let (state, tools, root) = (self.state.clone(), self.tools.clone(), tw.root.clone());
+        let tool_id = id.clone();
+        let opening = tw.window.open(options, cx, move |window, cx| {
+            let view = tools
+                .iter()
+                .find(|tool| tool.entry.id == tool_id)
+                .map(|tool| (tool.view)(window, cx));
+            root.update(cx, |root, cx| {
+                root.view = view;
+                root.focus_tool(window, cx);
+            });
+            window.on_window_should_close(cx, move |_, _| {
+                state.borrow_mut().push(Command::HideTool(tool_id.clone()));
+                false
+            });
+            root
+        });
+        let state = self.state.clone();
+        cx.spawn(async move |_| {
+            let result = opening.await;
+            let mut s = state.borrow_mut();
+            if let Err(error) = result {
+                s.log(format!("{id} window not opened: {error:#}"));
+            }
+            s.revision.bump();
+        })
+        .detach();
+    }
+
+    /// Closes a `normal` tool's window where it can't be hidden.
+    fn close_tool_window(&self, id: &str, cx: &mut App) {
+        if HIDEABLE {
+            return;
+        }
+        if let Some(tw) = self.tool_window(id) {
+            tw.window.close(cx);
+            tw.root.update(cx, |root, _| root.view = None);
+        }
+    }
+
+    /// Closes a panel's window where it can't be hidden. The compositor picks
+    /// what gets the keyboard next.
+    fn close_shown_panel(&self, place: Place, cx: &mut App) {
+        {
+            let mut s = self.state.borrow_mut();
+            let p = s.panel_mut(place);
+            if !p.shown {
+                return;
+            }
+            p.shown = false;
+            p.armed = false;
+            s.revision.bump();
+        }
+        // Edits first: they are lost with the views.
+        self.sync_tools(cx);
+        let panel = self.panel(place);
+        panel.window.close(cx);
+        panel.root.update(cx, |root, _| root.views.clear());
     }
 
     /// Hides a panel. If it has the keyboard, gives it back to what it was summoned over (another
     /// panel if that is still up, else the app) *before* hiding, so Windows
     /// never picks some other window to activate in between.
     fn dismiss(&self, place: Place, cx: &mut App) {
+        if !HIDEABLE {
+            self.close_shown_panel(place, cx);
+            return;
+        }
         let (hwnd, previous) = {
             let mut s = self.state.borrow_mut();
             let p = s.panel_mut(place);
@@ -2144,9 +2410,10 @@ fn spawn_fade_loop(host: Rc<Host>, cx: &mut App) {
 }
 
 /// Release builds look for a newer release soon after starting, then every
-/// few hours; debug builds only when asked, since they are rarely behind one.
+/// few hours; debug builds only when asked, since they are rarely behind one,
+/// and never off Windows, which releases have no installer for.
 fn spawn_update_checks(host: Rc<Host>, cx: &mut App) {
-    if cfg!(debug_assertions) {
+    if cfg!(debug_assertions) || !cfg!(windows) {
         return;
     }
     cx.spawn(async move |cx: &mut AsyncApp| {

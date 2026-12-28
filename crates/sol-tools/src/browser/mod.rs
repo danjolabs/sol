@@ -18,7 +18,7 @@ use gpui_webview::WebView;
 use serde_json::{Map, Value, json};
 use sol_core::{
     Entry, OwnSettings, Place, Revision, Tool, ToolView, WindowType, data_dir,
-    ui::{setting_row, theme},
+    ui::{self, setting_row, theme},
 };
 use wry::{PageLoadEvent, WebContext, WebViewBuilder};
 
@@ -64,7 +64,9 @@ struct State {
     reported: RefCell<Option<String>>,
     /// As typed in Settings; empty for none.
     home: RefCell<String>,
-    context: RefCell<WebContext>,
+    /// Made with the first page: WebKitGTK's needs GTK running, which it isn't
+    /// yet when the tools are made.
+    context: RefCell<Option<WebContext>>,
 }
 
 impl State {
@@ -93,7 +95,7 @@ pub fn tool(saved: Option<&Value>) -> Tool {
         moved: Arc::default(),
         reported: RefCell::default(),
         home: RefCell::default(),
-        context: RefCell::new(WebContext::new(Some(data_dir().join("webview")))),
+        context: RefCell::default(),
     });
     let saved_state = state.clone();
     let changed: Arc<Revision> = Arc::default();
@@ -286,12 +288,20 @@ impl Browser {
     }
 
     fn open_page(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // gpui-webview embeds pages in X11 windows only, and Sol's panels are
+        // Wayland surfaces.
+        if cfg!(target_os = "linux") {
+            self.error = Some("The browser doesn't work on Linux yet.".into());
+            return;
+        }
         let url = self.state.url.borrow().clone();
         let on_navigate = self.state.clone();
         let (on_message, on_load) = (self.state.clone(), self.state.moved.clone());
         let built = {
             let mut context = self.state.context.borrow_mut();
-            let builder = WebViewBuilder::new_with_web_context(&mut context)
+            let context =
+                context.get_or_insert_with(|| WebContext::new(Some(data_dir().join("webview"))));
+            let builder = WebViewBuilder::new_with_web_context(context)
                 .with_url(url)
                 .with_initialization_script(WATCH_ADDRESS)
                 .with_ipc_handler(move |request| {
@@ -343,7 +353,7 @@ impl Browser {
             .text_color(rgb(0x52525b))
             .hover(|style| style.bg(rgb(0xe4e4e7)))
             .on_click(cx.listener(move |this, _, _, cx| act(this, cx)))
-            .child(glyph)
+            .child(ui::icon(glyph))
     }
 }
 

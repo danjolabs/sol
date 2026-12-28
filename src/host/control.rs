@@ -344,9 +344,64 @@ mod imp {
 #[cfg(not(windows))]
 mod imp {
     use super::*;
+    use crate::host::control_client::socket_path;
+    use std::{
+        io::{BufRead, BufReader, Read, Write},
+        os::unix::net::{UnixListener, UnixStream},
+        time::Duration,
+    };
+
+    /// Binds the socket and starts its thread. Fails when another instance
+    /// already serves it.
     pub fn serve() -> Result<Arc<Inbox>, String> {
-        Err("control pipe is Windows-only".into())
+        let path = socket_path().map_err(|e| e.to_string())?;
+        if UnixStream::connect(&path).is_ok() {
+            return Err(format!(
+                "{} is taken (another instance running?)",
+                path.display()
+            ));
+        }
+        // Nobody answers: left by a Sol that is gone, and in the way of `bind`.
+        let _ = std::fs::remove_file(&path);
+        let listener = UnixListener::bind(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+        let inbox = Arc::new(Inbox::default());
+        let shared = inbox.clone();
+        std::thread::Builder::new()
+            .name("sol-control".into())
+            .spawn(move || {
+                for client in listener.incoming().flatten() {
+                    // A client that went away only loses its own reply.
+                    let _ = answer(client, &shared);
+                }
+            })
+            .map_err(|e| e.to_string())?;
+        Ok(inbox)
     }
+
+    /// Reads a line (up to 4 KiB), has the main thread run it and replies.
+    fn answer(mut client: UnixStream, inbox: &Inbox) -> std::io::Result<()> {
+        // Clients are served one at a time, so a silent one mustn't hold up the rest.
+        client.set_read_timeout(Some(Duration::from_secs(2)))?;
+        client.set_write_timeout(Some(Duration::from_secs(2)))?;
+        let mut line = String::new();
+        BufReader::new((&client).take(4096)).read_line(&mut line)?;
+        let line = line.trim();
+        if line.is_empty() {
+            return Ok(());
+        }
+        let (tx, rx) = mpsc::channel();
+        inbox
+            .requests
+            .lock()
+            .unwrap()
+            .push_back((line.to_string(), tx));
+        inbox.signal.bump();
+        let reply = rx
+            .recv_timeout(Duration::from_secs(10))
+            .unwrap_or_else(|_| r#"{"ok":false,"error":"timed out"}"#.into());
+        client.write_all(format!("{reply}\n").as_bytes())
+    }
+
     pub fn register_scheme() -> Result<String, String> {
         Err("URL scheme registration is Windows-only".into())
     }

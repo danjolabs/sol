@@ -1,4 +1,4 @@
-//! Client side of Sol's control pipe, shared by `sol --sol <command>`, the
+//! Client side of Sol's control pipe (a Unix socket off Windows), shared by `sol --sol <command>`, the
 //! single-instance check, and the `sol-url` protocol handler. std and
 //! windows-sys only, so the handler binary can include it with `#[path]`.
 
@@ -62,10 +62,32 @@ pub fn request(command: &str) -> std::io::Result<String> {
     Ok(reply.trim_end().to_string())
 }
 
+/// The control socket, in the folder only this user can open.
 #[cfg(not(windows))]
-pub fn request(_: &str) -> std::io::Result<String> {
-    Err(std::io::Error::new(
-        std::io::ErrorKind::Unsupported,
-        "control pipe is Windows-only",
-    ))
+pub fn socket_path() -> std::io::Result<std::path::PathBuf> {
+    std::env::var_os("XDG_RUNTIME_DIR")
+        .map(|dir| std::path::PathBuf::from(dir).join("sol-control.sock"))
+        .ok_or_else(|| {
+            std::io::Error::new(
+                std::io::ErrorKind::NotFound,
+                "XDG_RUNTIME_DIR is not set, so there is nowhere for the control socket",
+            )
+        })
+}
+
+#[cfg(not(windows))]
+pub fn request(command: &str) -> std::io::Result<String> {
+    use std::{
+        io::{BufRead, BufReader, Write},
+        os::unix::net::UnixStream,
+        time::Duration,
+    };
+
+    let mut socket = UnixStream::connect(socket_path()?)?;
+    // Longer than Sol waits for its main thread before it replies.
+    socket.set_read_timeout(Some(Duration::from_secs(15)))?;
+    socket.write_all(format!("{}\n", command.trim()).as_bytes())?;
+    let mut reply = String::new();
+    BufReader::new(socket).read_line(&mut reply)?;
+    Ok(reply.trim_end().to_string())
 }
