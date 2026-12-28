@@ -1,5 +1,6 @@
 /target/
 /dist/
+/.direnv/
 # Written by gpui-shell for editor typings.
 plugins/**/*.d.ts
 ui/**/*.d.ts
