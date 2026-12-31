@@ -592,7 +592,7 @@ impl SettingsView {
                     "Windows applies Do Not Disturb and its full-screen rules, and keeps missed ones."
                 }
                 NotificationType::Sol => {
-                    "A card at the bottom right, even during Do Not Disturb. Missed ones aren't kept."
+                    "A card at the bottom right for 6 seconds. Missed ones aren't kept."
                 }
             }),
             div()
@@ -615,6 +615,23 @@ impl SettingsView {
                         state,
                         Command::SetNotifications(NotificationSettings {
                             over_full_screen,
+                            ..settings
+                        }),
+                    ),
+                ),
+                false,
+            ));
+            let during_do_not_disturb = !settings.during_do_not_disturb;
+            rows.push(setting_row(
+                "Show during Do Not Disturb",
+                Some("Off: skipped, sound included. Windows can turn Do Not Disturb on by itself for full-screen apps."),
+                toggle(
+                    "notifications-during-do-not-disturb".into(),
+                    settings.during_do_not_disturb,
+                    send(
+                        state,
+                        Command::SetNotifications(NotificationSettings {
+                            during_do_not_disturb,
                             ..settings
                         }),
                     ),

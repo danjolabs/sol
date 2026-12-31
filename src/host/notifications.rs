@@ -1,20 +1,23 @@
 //! Shows the tools' notifications the way settings say: through Windows, or as
-//! a card of Sol's own at the bottom right that never takes the focus.
+//! a card of Sol's own at the bottom right that never takes the focus and lets
+//! clicks through to the app under it, except on its close button.
 
 use std::{
     cell::{Cell, RefCell},
     rc::Rc,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use gpui_kit::{
-    AnyWindowHandle, App, AppContext as _, Context, FontWeight, InteractiveElement as _,
-    IntoElement, ParentElement as _, Render, StatefulInteractiveElement as _, Styled as _, Window,
-    WindowOptions, div, px, rgb,
+    AnyWindowHandle, App, AppContext as _, Bounds, Context, FontWeight, IntoElement,
+    ParentElement as _, Pixels, Render, StatefulInteractiveElement as _, Styled as _, Window,
+    WindowOptions, canvas, div, px, rgb,
 };
 use sol_core::{Notification, chime, set_notifier, ui::theme};
 
-use super::{Shared, files::setting::NotificationType, panel_options};
+use super::{
+    Shared, files::setting::NotificationType, panel_options, pointer_over, tool_window::icon_button,
+};
 use crate::platform::{
     native::{self, NativeHandle},
     toast, win,
@@ -25,9 +28,10 @@ const WIDTH: f32 = 340.;
 const HEIGHT: f32 = 76.;
 const MARGIN: f32 = 16.;
 
-/// How long a card stays, not counting the time the pointer is on it.
+/// How long a card stays, not counting the time the pointer is on its close button.
 const SHOWN_FOR: Duration = Duration::from_secs(6);
-const TICK: Duration = Duration::from_millis(200);
+/// Short enough that the close button takes a click as the pointer gets there.
+const TICK: Duration = Duration::from_millis(30);
 
 /// Sol's cards: one at a time.
 #[derive(Default)]
@@ -57,7 +61,26 @@ pub fn install(state: Shared, cx: &mut App) {
                 NotificationType::Sol if !settings.over_full_screen && win::full_screen() => state
                     .borrow_mut()
                     .log(format!("{} not shown over full screen", notification.id)),
-                NotificationType::Sol => show_card(&state, &cards, notification, cx),
+                NotificationType::Sol if settings.during_do_not_disturb => {
+                    show_card(&state, &cards, notification, cx)
+                }
+                NotificationType::Sol => {
+                    let asking = cx
+                        .background_executor()
+                        .spawn(async { toast::do_not_disturb() });
+                    let (state, cards) = (state.clone(), cards.clone());
+                    cx.spawn(async move |cx| {
+                        if asking.await {
+                            state.borrow_mut().log(format!(
+                                "{} not shown during Do Not Disturb",
+                                notification.id
+                            ));
+                            return;
+                        }
+                        cx.update(|cx| show_card(&state, &cards, notification, cx));
+                    })
+                    .detach();
+                }
             }
         },
         cx,
@@ -88,7 +111,12 @@ fn show_card(state: &Shared, cards: &Rc<Cards>, notification: Notification, cx: 
         app_id: Some(sol_identity::APP_ID.into()),
         ..panel_options(cx)
     };
-    let opening = cx.open_window(options, move |_, cx| cx.new(|_| Card(notification)));
+    let close_button = CloseButton::default();
+    let card = Card {
+        notification,
+        close_button: close_button.clone(),
+    };
+    let opening = cx.open_window(options, move |_, cx| cx.new(|_| card));
     let (state, cards) = (state.clone(), cards.clone());
     cx.spawn(async move |cx| {
         let window: AnyWindowHandle = match opening.await {
@@ -121,15 +149,20 @@ fn show_card(state: &Shared, cards: &Rc<Cards>, notification: Notification, cx: 
         });
         let Some(hwnd) = hwnd else { return };
         let mut shown = Duration::ZERO;
+        let mut last = Instant::now();
         while shown < SHOWN_FOR {
             cx.background_executor().timer(TICK).await;
             let open = cx.update(|cx| window.update(cx, |_, _, _| ()).is_ok());
             if !open {
                 return;
             }
-            if !pointer_on(hwnd) {
-                shown += TICK;
+            let now = Instant::now();
+            let closable = pointer_over(hwnd, close_button.get());
+            win::set_click_through(hwnd, !closable);
+            if !closable {
+                shown += now - last;
             }
+            last = now;
         }
         if cards.latest.get() == number {
             cx.update(|cx| cards.close(cx));
@@ -145,6 +178,9 @@ fn place(hwnd: NativeHandle, hide_from_capture: bool) {
     if hide_from_capture {
         native::set_hidden_from_capture(hwnd, true);
     }
+    // Clicks go through a window only while it is drawn at an alpha.
+    win::set_alpha(hwnd, Some(u8::MAX));
+    win::set_click_through(hwnd, true);
     if let Some((area, scale)) = win::work_area(hwnd) {
         let px = |v: f32| (v * scale).round() as i32;
         let (right, bottom) = (area.right - px(MARGIN), area.bottom - px(MARGIN));
@@ -161,44 +197,61 @@ fn place(hwnd: NativeHandle, hide_from_capture: bool) {
     win::show(hwnd, false);
 }
 
-fn pointer_on(hwnd: NativeHandle) -> bool {
-    match (win::cursor_pos(), win::rect(hwnd)) {
-        (Some((x, y)), Some(r)) => (r.left..r.right).contains(&x) && (r.top..r.bottom).contains(&y),
-        _ => false,
-    }
-}
+/// Where a card's close button was last drawn, logical px in its window.
+type CloseButton = Rc<Cell<Option<Bounds<Pixels>>>>;
 
-struct Card(Notification);
+struct Card {
+    notification: Notification,
+    close_button: CloseButton,
+}
 
 impl Render for Card {
     fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+        let drawn = self.close_button.clone();
+        // Segoe Fluent Icons: ChromeClose.
+        let close = icon_button("close", "\u{E8BB}", false)
+            .relative()
+            .rounded(px(6.))
+            .on_click(|_, window, _| window.remove_window())
+            .child(
+                canvas(move |bounds, _, _| drawn.set(Some(bounds)), |_, _, _, _| {})
+                    .absolute()
+                    .size_full(),
+            );
         div()
-            .id("notification")
             .size_full()
             .flex()
-            .flex_col()
-            .justify_center()
-            .gap(px(2.))
-            .px(px(16.))
+            .gap(px(8.))
+            .pl(px(16.))
+            .pr(px(8.))
+            .py(px(8.))
             .bg(rgb(theme::BACKGROUND))
             .border_1()
             .border_color(rgb(theme::BORDER))
             .text_color(rgb(theme::FOREGROUND))
-            .hover(|style| style.bg(rgb(theme::CHROME)))
-            .on_click(|_, window, _| window.remove_window())
             .child(
                 div()
-                    .text_size(px(15.))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .truncate()
-                    .child(self.0.title.clone()),
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .justify_center()
+                    .gap(px(2.))
+                    .child(
+                        div()
+                            .text_size(px(15.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .truncate()
+                            .child(self.notification.title.clone()),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(13.))
+                            .text_color(rgb(theme::MUTED))
+                            .truncate()
+                            .child(self.notification.body.clone()),
+                    ),
             )
-            .child(
-                div()
-                    .text_size(px(13.))
-                    .text_color(rgb(theme::MUTED))
-                    .truncate()
-                    .child(self.0.body.clone()),
-            )
+            .child(div().flex_none().h(px(28.)).child(close))
     }
 }

@@ -6,7 +6,9 @@
 mod imp {
     use sol_identity::{APP_ID, NAME};
     use windows::{
-        UI::Notifications::{ToastNotification, ToastNotificationManager, ToastTemplateType},
+        UI::Notifications::{
+            ToastNotification, ToastNotificationManager, ToastNotificationMode, ToastTemplateType,
+        },
         core::{HSTRING, h},
     };
     use windows_sys::Win32::System::Registry::{HKEY_CURRENT_USER, REG_SZ, RegSetKeyValueW};
@@ -16,6 +18,14 @@ mod imp {
     pub fn show(tag: &str, title: &str, body: &str) -> Result<(), String> {
         register()?;
         send(tag, title, body).map_err(|error| error.to_string())
+    }
+
+    /// Whether Windows holds notifications back. False if it doesn't say, as
+    /// before Windows 11. Can wait on Windows, so not for the main thread.
+    pub fn do_not_disturb() -> bool {
+        ToastNotificationManager::GetDefault()
+            .and_then(|manager| manager.NotificationMode())
+            .is_ok_and(|mode| mode != ToastNotificationMode::Unrestricted)
     }
 
     fn send(tag: &str, title: &str, body: &str) -> windows::core::Result<()> {
@@ -58,6 +68,9 @@ mod imp {
     pub fn show(_: &str, _: &str, _: &str) -> Result<(), String> {
         Err("system notifications are Windows-only".into())
     }
+    pub fn do_not_disturb() -> bool {
+        false
+    }
 }
 
-pub use imp::show;
+pub use imp::{do_not_disturb, show};

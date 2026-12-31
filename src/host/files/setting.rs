@@ -48,6 +48,9 @@ pub struct NotificationSettings {
     pub kind: NotificationType,
     /// `sol` only: shows them over a full-screen app too. Off: skipped then.
     pub over_full_screen: bool,
+    /// `sol` only: shows them while Windows' Do Not Disturb is on too. Off:
+    /// skipped then.
+    pub during_do_not_disturb: bool,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema, Default, Clone, Copy, Debug, PartialEq, Eq)]
@@ -56,7 +59,7 @@ pub enum NotificationType {
     /// The system's: it applies Do Not Disturb and keeps missed ones.
     #[default]
     System,
-    /// A card of Sol's own, which ignores Do Not Disturb.
+    /// A card of Sol's own. Missed ones aren't kept.
     Sol,
 }
 
@@ -327,10 +330,13 @@ mod tests {
         };
         assert_eq!(read("{}"), NotificationSettings::default());
         assert_eq!(
-            read(r#"{ "notifications": { "type": "sol", "over_full_screen": true } }"#),
+            read(
+                r#"{ "notifications": { "type": "sol", "over_full_screen": true, "during_do_not_disturb": true } }"#
+            ),
             NotificationSettings {
                 kind: NotificationType::Sol,
-                over_full_screen: true
+                over_full_screen: true,
+                during_do_not_disturb: true,
             }
         );
     }
