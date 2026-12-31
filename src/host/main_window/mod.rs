@@ -53,7 +53,14 @@ impl MainView {
                 ))
             })
             .collect();
-        let settings = cx.new(|cx| SettingsView::new(state.clone(), own_settings, cx));
+        let samples = tools
+            .iter()
+            .filter_map(|tool| {
+                let sample = tool.sample_notification.clone()?;
+                Some((tool.entry.id.to_string(), sample))
+            })
+            .collect();
+        let settings = cx.new(|cx| SettingsView::new(state.clone(), own_settings, samples, cx));
         pages.push(PageEntry {
             id: "settings",
             label: "Settings",

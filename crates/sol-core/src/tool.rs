@@ -6,7 +6,7 @@ use std::{rc::Rc, sync::Arc};
 use gpui_kit::{AnyView, App, Task, Window};
 use serde_json::{Map, Value};
 
-use crate::{Place, Revision, WindowType};
+use crate::{Notification, Place, Revision, WindowType};
 
 /// A tool's entry in the tool list. Where and how it shows counts only for a
 /// tool with a view.
@@ -38,6 +38,9 @@ pub type Start = Box<dyn FnOnce(&mut App)>;
 
 /// Starts a tool's background work, which ends when the task is dropped.
 pub type WhileOn = Box<dyn Fn(&mut App) -> Task<()>>;
+
+/// Makes a notification like the ones a tool sends, to try its settings.
+pub type SampleNotification = Rc<dyn Fn() -> Notification>;
 
 /// Writes a tool's data to disk if it changed.
 pub type Save = Box<dyn Fn() -> anyhow::Result<()>>;
@@ -90,8 +93,8 @@ pub struct Tool {
     /// Runs while the tool is on: started when it is turned on, or as Sol starts
     /// with it on, and dropped when it is turned off.
     pub while_on: Option<WhileOn>,
-    /// It sends notifications, so Settings offers how they show.
-    pub notifies: bool,
+    /// For a tool that sends notifications: Settings then offers how they show.
+    pub sample_notification: Option<SampleNotification>,
     /// Writes the tool's data to disk if it changed.
     pub save: Option<Save>,
     /// Its part of `state.json`, handed back to it at the next start.

@@ -130,9 +130,7 @@ pub struct ToolInfo {
     /// It has a view to show in a panel or window; without one it only works in
     /// the background.
     pub has_view: bool,
-    /// It sends notifications.
-    pub notifies: bool,
-    /// How they show; none: as Sol's settings say.
+    /// How its notifications show; none: as Sol's settings say.
     pub notifications: Option<NotificationSettings>,
     /// Its view is in its panel or window.
     pub loaded: bool,
@@ -164,7 +162,6 @@ impl ToolInfo {
             takes_focus: false,
             enabled: true,
             has_view: tool.view.is_some(),
-            notifies: tool.notifies,
             notifications: None,
             loaded: false,
             hwnd: None,

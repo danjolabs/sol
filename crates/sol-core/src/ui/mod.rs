@@ -14,6 +14,8 @@ use gpui_kit::{
     px, rgb, rgba,
 };
 
+use crate::Sound;
+
 /// Rows in a rounded box, under an optional title and hint.
 pub fn group(
     title: Option<&str>,
@@ -355,6 +357,38 @@ pub fn segment(
         .on_click(on_click)
         .child(caption)
         .into_any_element()
+}
+
+/// A setting that picks a sound, with a button that plays the picked one.
+pub fn sound_row(
+    id: &str,
+    name: &str,
+    choices: &[Sound],
+    picked: Sound,
+    on_pick: impl Fn(Sound, &mut App) + 'static,
+) -> AnyElement {
+    let on_pick = Rc::new(on_pick);
+    let control = div()
+        .flex()
+        .flex_none()
+        .gap(px(4.))
+        .items_center()
+        .children(choices.iter().map(|&sound| {
+            let on_pick = on_pick.clone();
+            segment(
+                format!("{id}-{}", sound.label()),
+                sound.label(),
+                sound == picked,
+                move |_, _, cx| on_pick(sound, cx),
+            )
+        }))
+        .child(button(
+            format!("{id}-play"),
+            "Play",
+            false,
+            move |_, _, _| picked.play(),
+        ));
+    setting_row(name, None, control.into_any_element(), false)
 }
 
 /// A place the tool doesn't allow: shown, greyed out, not clickable.

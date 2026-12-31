@@ -1,4 +1,4 @@
-//! The hourly chime: a notification and a sound on the hour, while the tool
+//! The hourly chime: a notification with a sound on the hour, while the tool
 //! is on and within its days and hours. It has no view, only rows in Settings.
 
 use std::{cell::RefCell, rc::Rc, sync::Arc, time::Duration};
@@ -10,8 +10,8 @@ use gpui_kit::{
 use jiff::{Timestamp, ZonedDateTime};
 use serde_json::{Map, Value, json};
 use sol_core::{
-    Entry, Notification, OwnSettings, Place, Revision, Tool, WindowType, notify,
-    ui::{Steps, segment, setting_row, stepper},
+    Entry, Notification, OwnSettings, Place, Revision, Sound, Tool, WindowType, notify,
+    ui::{Steps, segment, setting_row, sound_row, stepper},
 };
 
 const ID: &str = "hourly-chime";
@@ -34,9 +34,16 @@ const DAYS: [(&str, &str); 7] = [
 const DAYS_KEY: &str = "days";
 const FROM_KEY: &str = "from_hour";
 const UNTIL_KEY: &str = "until_hour";
+const SOUND_KEY: &str = "sound";
 const LAST_HOUR: u8 = 23;
+const SOUNDS: [Sound; 4] = [
+    Sound::None,
+    Sound::System,
+    Sound::Westminster,
+    Sound::Strike,
+];
 
-/// When it rings.
+/// When it rings, and how.
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Schedule {
     /// Monday first.
@@ -45,6 +52,7 @@ struct Schedule {
     /// after `until`.
     from: u8,
     until: u8,
+    sound: Sound,
 }
 
 impl Default for Schedule {
@@ -53,6 +61,7 @@ impl Default for Schedule {
             days: [true, true, true, true, true, false, false],
             from: 9,
             until: 18,
+            sound: Sound::Westminster,
         }
     }
 }
@@ -90,6 +99,11 @@ impl Schedule {
         if let Some(until) = hour(UNTIL_KEY) {
             self.set_until(until);
         }
+        if let Some(sound) = values.get(SOUND_KEY)
+            && let Ok(sound) = serde_json::from_value(sound.clone())
+        {
+            self.sound = sound;
+        }
     }
 
     fn values(&self) -> Map<String, Value> {
@@ -102,6 +116,7 @@ impl Schedule {
             (DAYS_KEY.into(), json!(days)),
             (FROM_KEY.into(), json!(self.from)),
             (UNTIL_KEY.into(), json!(self.until)),
+            (SOUND_KEY.into(), json!(self.sound)),
         ])
     }
 
@@ -121,6 +136,7 @@ impl Schedule {
             },
             FROM_KEY: hour(default.from, "The first hour it rings"),
             UNTIL_KEY: hour(default.until, "The last hour it rings, included"),
+            SOUND_KEY: { "enum": SOUNDS, "default": default.sound, "description": "Its sound" },
         })
     }
 }
@@ -131,7 +147,8 @@ type Shared = Rc<RefCell<Schedule>>;
 pub fn tool() -> Tool {
     let schedule = Shared::default();
     let changed: Arc<Revision> = Arc::default();
-    let (clock_schedule, load_schedule, values_schedule, view_changed) = (
+    let (clock_schedule, sample_schedule, load_schedule, values_schedule, view_changed) = (
+        schedule.clone(),
         schedule.clone(),
         schedule.clone(),
         schedule.clone(),
@@ -149,7 +166,9 @@ pub fn tool() -> Tool {
         page: None,
         start: None,
         while_on: Some(Box::new(move |cx| spawn_clock(clock_schedule.clone(), cx))),
-        notifies: true,
+        sample_notification: Some(Rc::new(move || {
+            announcement(&ZonedDateTime::now(), sample_schedule.borrow().sound)
+        })),
         save: None,
         state: None,
         settings: Some(OwnSettings {
@@ -175,7 +194,8 @@ fn spawn_clock(schedule: Shared, cx: &mut App) -> Task<()> {
                 .await;
             now = ZonedDateTime::now();
             if strikes(&mut hour, &now) && schedule.borrow().includes(&now) {
-                cx.update(|cx| ring(&now, cx));
+                let announcement = announcement(&now, schedule.borrow().sound);
+                cx.update(|cx| notify(announcement, cx));
             }
         }
     })
@@ -206,13 +226,13 @@ fn strikes(hour: &mut Timestamp, now: &ZonedDateTime) -> bool {
     std::mem::replace(hour, current) != current && now.minute() == 0
 }
 
-fn ring(now: &ZonedDateTime, cx: &mut App) {
-    let notification = Notification {
+fn announcement(now: &ZonedDateTime, sound: Sound) -> Notification {
+    Notification {
         id: ID.into(),
         title: time_label(now).into(),
         body: NAME.into(),
-    };
-    notify(notification, cx);
+        sound,
+    }
 }
 
 /// `3:00 PM`.
@@ -293,6 +313,18 @@ impl Render for ChimeSettings {
             Schedule::set_until,
             cx,
         );
+        let view = cx.entity();
+        let sound = sound_row(
+            "hourly-chime-sound",
+            "Sound",
+            &SOUNDS,
+            schedule.sound,
+            move |sound, cx| {
+                view.update(cx, |this, cx| {
+                    this.change(|schedule| schedule.sound = sound, cx)
+                })
+            },
+        );
         div().flex().flex_col().children([
             setting_row("Days", None, days.into_any_element(), false),
             setting_row(
@@ -307,6 +339,7 @@ impl Render for ChimeSettings {
                 until,
                 false,
             ),
+            sound,
         ])
     }
 }
@@ -389,6 +422,7 @@ mod tests {
             days: [false, true, false, false, false, false, true],
             from: 20,
             until: 22,
+            sound: Sound::Strike,
         };
         let mut loaded = Schedule::default();
         loaded.load(&schedule.values());

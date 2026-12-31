@@ -11,7 +11,7 @@ use gpui_kit::{
     Styled as _, Subscription, Window, div, prelude::FluentBuilder as _, px, rgb, rgba,
 };
 use sol_core::{
-    Notification, Place, WindowType, notify,
+    Notification, Place, SampleNotification, Sound, WindowType, notify,
     ui::{
         OnChange, Steps, button, disabled_segment, fixed_button, group, segment, setting_row,
         stepper, theme, toggle,
@@ -79,6 +79,8 @@ pub struct SettingsView {
     blur: Option<Subscription>,
     /// The tools' own settings rows, by tool id.
     own_settings: HashMap<String, AnyView>,
+    /// Makes a notification to try, by tool id, for the tools that send them.
+    samples: HashMap<String, SampleNotification>,
     /// The page's scroll position.
     scroll: ScrollHandle,
 }
@@ -87,6 +89,7 @@ impl SettingsView {
     pub fn new(
         state: Shared,
         own_settings: HashMap<String, AnyView>,
+        samples: HashMap<String, SampleNotification>,
         cx: &mut Context<Self>,
     ) -> Self {
         let revision = state.borrow().revision.clone();
@@ -116,6 +119,7 @@ impl SettingsView {
             recorder: cx.focus_handle(),
             blur: None,
             own_settings,
+            samples,
             scroll: ScrollHandle::new(),
         }
     }
@@ -570,7 +574,13 @@ impl SettingsView {
     fn notifications(&self) -> impl IntoElement {
         let settings = self.state.borrow().notifications;
         let mut rows = notification_rows(&self.state, "sol", settings, Command::SetNotifications);
-        rows.push(try_notification_row("sol", sol_identity::NAME));
+        let sample = || Notification {
+            id: "sol".into(),
+            title: sol_identity::NAME.into(),
+            body: "This is how its tools' notifications show.".into(),
+            sound: Sound::System,
+        };
+        rows.push(try_notification_row("sol", Rc::new(sample)));
         section(
             "Notifications",
             "How Sol's tools reach you, unless a tool has settings of its own for it.",
@@ -622,8 +632,8 @@ impl SettingsView {
                     )
                     .into_any_element()
                 }),
-                tool.notifies.then(|| {
-                    let rows = tool_notification_rows(&self.state, tool);
+                self.samples.get(id).map(|sample| {
+                    let rows = tool_notification_rows(&self.state, tool, sample.clone());
                     group(Some("Notifications"), None, rows).into_any_element()
                 }),
                 self.own_settings.get(id).map(|view| {
@@ -864,7 +874,11 @@ fn tool_rows(state: &Shared, t: &ToolInfo, hotkey_row: AnyElement) -> Vec<AnyEle
 
 /// A tool's choice between Sol's notification settings and its own, then its
 /// own if it has them.
-fn tool_notification_rows(state: &Shared, t: &ToolInfo) -> Vec<AnyElement> {
+fn tool_notification_rows(
+    state: &Shared,
+    t: &ToolInfo,
+    sample: SampleNotification,
+) -> Vec<AnyElement> {
     let id = &t.id;
     let sols = state.borrow().notifications;
     let choices = [
@@ -899,7 +913,7 @@ fn tool_notification_rows(state: &Shared, t: &ToolInfo) -> Vec<AnyElement> {
             Command::SetToolNotifications(id.clone(), Some(settings))
         }));
     }
-    rows.push(try_notification_row(id, &t.name));
+    rows.push(try_notification_row(id, sample));
     rows
 }
 
@@ -977,25 +991,19 @@ fn notification_rows(
     rows
 }
 
-/// Sends a notification as the tool `id` would, or with Sol's settings if
-/// there is no such tool.
-fn try_notification_row(id: &str, name: &str) -> AnyElement {
-    let notification = Notification {
-        id: id.to_string().into(),
-        title: name.to_string().into(),
-        body: "This is how its notifications show.".into(),
-    };
+/// Sends the notification `sample` makes, at once or after a while.
+fn try_notification_row(id: &str, sample: SampleNotification) -> AnyElement {
     let send = |key: &str, label: &'static str, wait: Duration| {
-        let notification = notification.clone();
+        let sample = sample.clone();
         button(
             format!("notifications-{id}-try-{key}"),
             label,
             false,
             move |_, _, cx| {
-                let notification = notification.clone();
+                let sample = sample.clone();
                 cx.spawn(async move |cx| {
                     cx.background_executor().timer(wait).await;
-                    cx.update(|cx| notify(notification, cx));
+                    cx.update(|cx| notify(sample(), cx));
                 })
                 .detach();
             },

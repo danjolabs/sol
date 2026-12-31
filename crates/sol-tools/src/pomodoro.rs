@@ -16,8 +16,9 @@ use gpui_kit::{
 
 use serde_json::{Map, Value, json};
 use sol_core::{
-    Entry, Notification, OwnSettings, Page, Place, Revision, Tool, ToolView, WindowType, notify,
-    ui::{Steps, setting_row, stepper, toggle},
+    Entry, Notification, OwnSettings, Page, Place, Revision, Sound, Tool, ToolView, WindowType,
+    notify,
+    ui::{Steps, setting_row, sound_row, stepper, toggle},
 };
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -53,6 +54,9 @@ struct Config {
     long_break: Duration,
     rounds_before_long: u32,
     chime: bool,
+    /// As focus starts, and as a break does.
+    focus_sound: Sound,
+    break_sound: Sound,
 }
 
 impl Default for Config {
@@ -63,6 +67,8 @@ impl Default for Config {
             long_break: Duration::ZERO,
             rounds_before_long: 0,
             chime: true,
+            focus_sound: Sound::Focus,
+            break_sound: Sound::Break,
         };
         for number in NUMBERS {
             config.set(number, number.default);
@@ -120,6 +126,15 @@ const NUMBERS: [Number; 4] = [
 
 const ID: &str = "pomodoro";
 const CHIME_KEY: &str = "chime";
+const FOCUS_SOUND_KEY: &str = "focus_sound";
+const BREAK_SOUND_KEY: &str = "break_sound";
+const SOUNDS: [Sound; 5] = [
+    Sound::None,
+    Sound::System,
+    Sound::Focus,
+    Sound::Break,
+    Sound::Ping,
+];
 
 impl Config {
     fn get(&self, number: Number) -> u32 {
@@ -152,6 +167,16 @@ impl Config {
         if let Some(chime) = values.get(CHIME_KEY).and_then(Value::as_bool) {
             self.chime = chime;
         }
+        let sound = |key| {
+            let sound = values.get(key)?;
+            serde_json::from_value(sound.clone()).ok()
+        };
+        if let Some(sound) = sound(FOCUS_SOUND_KEY) {
+            self.focus_sound = sound;
+        }
+        if let Some(sound) = sound(BREAK_SOUND_KEY) {
+            self.break_sound = sound;
+        }
     }
 
     fn values(&self) -> Map<String, Value> {
@@ -160,6 +185,8 @@ impl Config {
             .map(|&n| (n.key.to_string(), json!(self.get(n))))
             .collect();
         values.insert(CHIME_KEY.into(), json!(self.chime));
+        values.insert(FOCUS_SOUND_KEY.into(), json!(self.focus_sound));
+        values.insert(BREAK_SOUND_KEY.into(), json!(self.break_sound));
         values
     }
 
@@ -177,6 +204,24 @@ impl Config {
             CHIME_KEY.into(),
             json!({ "type": "boolean", "default": true, "description": "Notify when a phase ends" }),
         );
+        let default = Self::default();
+        for (key, sound, description) in [
+            (
+                FOCUS_SOUND_KEY,
+                default.focus_sound,
+                "The sound as focus starts",
+            ),
+            (
+                BREAK_SOUND_KEY,
+                default.break_sound,
+                "The sound as a break starts",
+            ),
+        ] {
+            keys.insert(
+                key.into(),
+                json!({ "enum": SOUNDS, "default": sound, "description": description }),
+            );
+        }
         Value::Object(keys)
     }
 }
@@ -243,6 +288,10 @@ impl Pomodoro {
             id: ID.into(),
             title: self.phase.label().into(),
             body: format!("{minutes} min · Round {round} of {rounds}").into(),
+            sound: match self.phase {
+                Phase::Work => self.config.focus_sound,
+                Phase::ShortBreak | Phase::LongBreak => self.config.break_sound,
+            },
         }
     }
 
@@ -309,6 +358,7 @@ pub fn tool() -> Tool {
     }));
     let view_timer = timer.clone();
     let page_timer = timer.clone();
+    let sample_timer = timer.clone();
     let changed: Arc<Revision> = Arc::default();
     let (load_timer, values_timer, settings_timer, settings_changed) =
         (timer.clone(), timer.clone(), timer.clone(), changed.clone());
@@ -335,7 +385,9 @@ pub fn tool() -> Tool {
         }),
         start: None,
         while_on: Some(Box::new(move |cx| spawn_clock(timer.clone(), cx))),
-        notifies: true,
+        sample_notification: Some(Rc::new(move || {
+            sample_timer.borrow().pomodoro.announcement()
+        })),
         save: None,
         state: None,
         settings: Some(OwnSettings {
@@ -556,7 +608,8 @@ impl ToolView for PomodoroHandle {
     }
 }
 
-/// The pomodoro's own rows in Settings: durations, rounds and the chime.
+/// The pomodoro's own rows in Settings: durations, rounds, the notification
+/// and its sounds.
 pub struct PomodoroSettings {
     timer: Shared,
     changed: Arc<Revision>,
@@ -624,6 +677,29 @@ impl Render for PomodoroSettings {
             }),
             false,
         ));
+        for (key, name, sound, set) in [
+            (
+                FOCUS_SOUND_KEY,
+                "Sound as focus starts",
+                config.focus_sound,
+                (|config, sound| config.focus_sound = sound) as fn(&mut Config, Sound),
+            ),
+            (
+                BREAK_SOUND_KEY,
+                "Sound as a break starts",
+                config.break_sound,
+                |config, sound| config.break_sound = sound,
+            ),
+        ] {
+            let (timer, changed) = (self.timer.clone(), self.changed.clone());
+            rows.push(sound_row(
+                &format!("pomodoro-{key}"),
+                name,
+                &SOUNDS,
+                sound,
+                move |sound, _| Self::change(&timer, &changed, |config| set(config, sound)),
+            ));
+        }
         div().flex().flex_col().children(rows)
     }
 }
@@ -643,10 +719,27 @@ mod tests {
         let announcement = pomodoro.announcement();
         assert_eq!(announcement.title.as_ref(), "Short break");
         assert_eq!(announcement.body.as_ref(), "5 min · Round 1 of 4");
+        assert_eq!(announcement.sound, Sound::Break);
         pomodoro.advance();
         let announcement = pomodoro.announcement();
         assert_eq!(announcement.title.as_ref(), "Focus");
         assert_eq!(announcement.body.as_ref(), "25 min · Round 2 of 4");
+        assert_eq!(announcement.sound, Sound::Focus);
+    }
+
+    #[test]
+    fn sound_settings_round_trip() {
+        let config = Config {
+            focus_sound: Sound::Ping,
+            break_sound: Sound::None,
+            ..Config::default()
+        };
+        let mut loaded = Config::default();
+        loaded.load(&config.values());
+        assert_eq!(loaded.focus_sound, Sound::Ping);
+        assert_eq!(loaded.break_sound, Sound::None);
+        loaded.load(&Map::from_iter([(FOCUS_SOUND_KEY.into(), json!("gone"))]));
+        assert_eq!(loaded.focus_sound, Sound::Ping);
     }
 
     #[test]
