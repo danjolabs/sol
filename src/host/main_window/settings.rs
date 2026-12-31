@@ -24,7 +24,7 @@ use crate::host::{
     limits, settings_path,
     update::{CURRENT, UpdateStatus},
 };
-use crate::platform::win::Chord;
+use crate::platform::{startup::AtSignIn, win::Chord};
 
 /// The panels column, and the map in it (16:9).
 const PANELS_WIDTH: f32 = 470.;
@@ -512,17 +512,44 @@ impl SettingsView {
             ),
             false,
         );
-        let at_sign_in = self.state.borrow().start_at_sign_in;
+        let at_sign_in = self.state.borrow().at_sign_in;
         let startup = setting_row(
             "Start Sol when you sign in",
             Some("Sol starts with Windows, ready for its hotkeys."),
             toggle(
                 "start-at-sign-in".into(),
-                at_sign_in,
-                send(state, Command::SetStartAtSignIn(!at_sign_in)),
+                at_sign_in.starts(),
+                send(
+                    state,
+                    Command::SetAtSignIn(if at_sign_in.starts() {
+                        AtSignIn::Nothing
+                    } else {
+                        AtSignIn::Start
+                    }),
+                ),
             ),
             false,
         );
+        let minimized = at_sign_in.starts().then(|| {
+            setting_row(
+                "Start minimized",
+                Some("Signing in starts Sol in the tray, without this window."),
+                toggle(
+                    "start-minimized".into(),
+                    at_sign_in.starts_minimized(),
+                    send(
+                        state,
+                        Command::SetAtSignIn(if at_sign_in.starts_minimized() {
+                            AtSignIn::Start
+                        } else {
+                            AtSignIn::StartMinimized
+                        }),
+                    ),
+                ),
+                false,
+            )
+        });
+        let general = [Some(startup), minimized, Some(capture)];
         let file = setting_row(
             "Settings file",
             Some(&settings_path().display().to_string()),
@@ -564,7 +591,7 @@ impl SettingsView {
             "Applies to all of Sol.",
             None,
             vec![
-                group(None, None, vec![startup, capture]).into_any_element(),
+                group(None, None, general.into_iter().flatten().collect()).into_any_element(),
                 group(None, None, vec![file, restart, quit]).into_any_element(),
                 group(None, None, vec![version, update]).into_any_element(),
             ],

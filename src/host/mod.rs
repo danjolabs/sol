@@ -36,7 +36,7 @@ use sol_core::{Place, Revision, Tool, WindowType, data_dir};
 
 use crate::platform::{
     native::{self, NativeHandle},
-    startup,
+    startup::{self, AtSignIn},
     win::{self, Chord, Hotkey, Tray, TrayAction},
 };
 pub use control::unregister_scheme;
@@ -367,8 +367,8 @@ pub enum Command {
     SetNotifications(NotificationSettings),
     /// How a tool's notifications show; none: as Sol's settings say.
     SetToolNotifications(String, Option<NotificationSettings>),
-    /// Whether signing in to Windows starts Sol.
-    SetStartAtSignIn(bool),
+    /// What signing in to Windows does.
+    SetAtSignIn(AtSignIn),
     /// Whether a tool's panel or window takes the keyboard from the next time it shows.
     SetToolFocus(String, bool),
     /// Keeps a `normal` tool's window above other windows, or lets it go.
@@ -417,7 +417,7 @@ pub struct SolState {
     pub hide_from_capture: bool,
     pub notifications: NotificationSettings,
     /// As Windows had it when last read; not in `settings.json`.
-    pub start_at_sign_in: bool,
+    pub at_sign_in: AtSignIn,
     pub update: UpdateStatus,
     /// The `normal` tools' windows, by tool id: as `state.json` had them, then
     /// as they are once shown.
@@ -460,7 +460,7 @@ impl SolState {
             panels: Place::ALL.map(Panel::new),
             hide_from_capture: true,
             notifications: NotificationSettings::default(),
-            start_at_sign_in: startup::starts_at_sign_in(),
+            at_sign_in: startup::at_sign_in(),
             update: UpdateStatus::default(),
             windows,
             own_settings: BTreeMap::new(),
@@ -657,7 +657,8 @@ impl SolState {
             "panels": self.panels.iter().map(Panel::snapshot).collect::<Vec<_>>(),
             "hide_from_capture": self.hide_from_capture,
             "notifications": self.notifications,
-            "start_at_sign_in": self.start_at_sign_in,
+            "start_at_sign_in": self.at_sign_in.starts(),
+            "start_minimized": self.at_sign_in.starts_minimized(),
             "page_request": { "id": self.page_request.0 as f64, "page": self.page_request.1 },
             "tools": self.tools.iter().map(|p| json!({
                 "id": p.id,
@@ -762,9 +763,16 @@ fn panel_options(cx: &App) -> WindowOptions {
 
 /// Starts the tools, opens the main window, the hidden panel windows and the
 /// `normal` tools' hidden windows, then loads the enabled tools, registers the
-/// hotkeys, serves the control pipe and starts the loops. `startup_command`
+/// hotkeys, serves the control pipe and starts the loops. `minimized` leaves
+/// the main window closed until it is asked for. `startup_command`
 /// is a `sol://` URL Sol was launched with.
-pub fn start(state: Shared, mut tools: Vec<Tool>, startup_command: Option<String>, cx: &mut App) {
+pub fn start(
+    state: Shared,
+    mut tools: Vec<Tool>,
+    minimized: bool,
+    startup_command: Option<String>,
+    cx: &mut App,
+) {
     notifications::install(state.clone(), cx);
     for tool in &mut tools {
         if let Some(start) = tool.start.take() {
@@ -775,7 +783,7 @@ pub fn start(state: Shared, mut tools: Vec<Tool>, startup_command: Option<String
     // minimized") to a process's first window, and that must not be a panel.
     // (Windows open in the order they are asked for.)
     let tools = Rc::new(tools);
-    let opening_main = open_main_window(&state, &tools, cx);
+    let opening_main = (!minimized).then(|| open_main_window(&state, &tools, cx));
     let opening_panels = Place::ALL.map(|place| open_panel(&state, place, cx));
     let normal: Vec<String> = state
         .borrow()
@@ -790,7 +798,10 @@ pub fn start(state: Shared, mut tools: Vec<Tool>, startup_command: Option<String
         .collect();
 
     cx.spawn(async move |cx| {
-        let main = opening_main.await;
+        let main = match opening_main {
+            Some(opening) => opening.await,
+            None => None,
+        };
         let mut panels = Vec::with_capacity(Place::ALL.len());
         for opening in opening_panels {
             panels.push(opening.await);
@@ -1575,13 +1586,13 @@ impl Host {
                 s.save_settings();
                 s.revision.bump();
             }
-            Command::SetStartAtSignIn(on) => {
-                let result = startup::set_starts_at_sign_in(on);
+            Command::SetAtSignIn(choice) => {
+                let result = startup::set_at_sign_in(choice);
                 let mut s = self.state.borrow_mut();
                 if let Err(error) = result {
                     s.log(format!("start at sign-in not changed: {error}"));
                 }
-                s.start_at_sign_in = startup::starts_at_sign_in();
+                s.at_sign_in = startup::at_sign_in();
                 s.revision.bump();
             }
             Command::SetHideFromCapture(on) => {
@@ -1632,7 +1643,7 @@ impl Host {
                     let mut s = self.state.borrow_mut();
                     s.page_request = (s.page_request.0 + 1, page.unwrap_or_default());
                     // Task Manager can change it while Sol runs.
-                    s.start_at_sign_in = startup::starts_at_sign_in();
+                    s.at_sign_in = startup::at_sign_in();
                     s.revision.bump();
                 }
                 self.show_main(cx);

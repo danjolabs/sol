@@ -3,6 +3,8 @@
 //!
 //! Command line:
 //! - `sol`: start, or show the running Sol's main window.
+//! - `sol --minimized`: start in the tray, without the main window; as signing in
+//!   can. Does nothing if Sol is running.
 //! - `sol --sol <command>`: send a command to the running Sol and print its JSON reply.
 //! - `sol sol://<command>`: the same, starting Sol first if it isn't running.
 //! - `sol --unregister-scheme`: remove the `sol://` URL handler.
@@ -20,6 +22,7 @@ mod platform;
 use gpui_kit::App;
 
 use host::control_client;
+use platform::startup;
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -60,7 +63,13 @@ fn main() {
     // A `sol://` URL goes to the running instance; with none running, it runs
     // once this one is up. Without a URL, a running instance shows its main window.
     let startup_command = args.iter().find(|a| control_client::is_url(a)).cloned();
-    if let Ok(reply) = control_client::request(startup_command.as_deref().unwrap_or("app/show")) {
+    let minimized = args.iter().any(|a| a == startup::MINIMIZED_ARG);
+    let request = match &startup_command {
+        Some(command) => command.as_str(),
+        None if minimized => "state",
+        None => "app/show",
+    };
+    if let Ok(reply) = control_client::request(request) {
         if startup_command.is_some() {
             println!("{reply}");
         }
@@ -81,7 +90,7 @@ fn main() {
         theme.tokens.colors.surface = gpui_kit::rgb(0xffffff).into();
         theme.tokens.colors.border = gpui_kit::rgb(0xe4e4e7).into();
 
-        host::start(state, tools, startup_command, cx);
+        host::start(state, tools, minimized, startup_command, cx);
     });
 }
 
