@@ -159,7 +159,7 @@ pub fn options(
         show: false,
         display_id,
         window_min_size: Some(size(px(320.), px(200.))),
-        app_id: Some("danjolabs-sol".into()),
+        app_id: Some(sol_identity::APP_ID.into()),
         ..Default::default()
     }
 }
