@@ -6,6 +6,7 @@ use serde_json::Value;
 use sol_core::Tool;
 
 mod browser;
+mod hourly_chime;
 mod pomodoro;
 mod scratchpad;
 
@@ -15,5 +16,6 @@ pub fn all(saved: &BTreeMap<String, Value>) -> Vec<Tool> {
         scratchpad::tool(),
         pomodoro::tool(),
         browser::tool(saved.get("browser")),
+        hourly_chime::tool(),
     ]
 }

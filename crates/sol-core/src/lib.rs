@@ -14,7 +14,7 @@ pub use place::{Place, WindowType};
 pub use revision::Revision;
 pub use tool::{
     Entry, LoadSettings, OwnSettings, Page, PageFactory, Save, Start, State, Tool, ToolView,
-    ViewFactory,
+    ViewFactory, WhileOn,
 };
 
 /// `%APPDATA%\sol` (settings, the scratchpad, tool data), or a development

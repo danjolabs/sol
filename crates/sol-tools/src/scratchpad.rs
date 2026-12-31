@@ -28,11 +28,11 @@ pub fn tool() -> Tool {
             places: &[Place::Left, Place::Right],
             window_type: WindowType::Popup,
         },
-        view: Box::new(move |window, cx| {
+        view: Some(Box::new(move |window, cx| {
             Rc::new(ScratchpadHandle(cx.new(|cx| {
                 Scratchpad::new(view_store.clone(), false, window, cx)
             })))
-        }),
+        })),
         page: Some(Page {
             label: "Scratchpad",
             make: Box::new(move |window, cx| {
@@ -41,6 +41,7 @@ pub fn tool() -> Tool {
             }),
         }),
         start: None,
+        while_on: None,
         save: Some(Box::new(move || Ok(store.borrow_mut().save()?))),
         state: None,
         settings: None,

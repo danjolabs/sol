@@ -3,12 +3,13 @@
 
 use std::{rc::Rc, sync::Arc};
 
-use gpui_kit::{AnyView, App, Window};
+use gpui_kit::{AnyView, App, Task, Window};
 use serde_json::{Map, Value};
 
 use crate::{Place, Revision, WindowType};
 
-/// A tool's entry in the tool list.
+/// A tool's entry in the tool list. Where and how it shows counts only for a
+/// tool with a view.
 pub struct Entry {
     pub id: &'static str,
     pub name: &'static str,
@@ -34,6 +35,9 @@ pub trait ToolView {
 
 /// Runs once, as the application starts.
 pub type Start = Box<dyn FnOnce(&mut App)>;
+
+/// Starts a tool's background work, which ends when the task is dropped.
+pub type WhileOn = Box<dyn Fn(&mut App) -> Task<()>>;
 
 /// Writes a tool's data to disk if it changed.
 pub type Save = Box<dyn Fn() -> anyhow::Result<()>>;
@@ -76,12 +80,16 @@ pub struct Page {
 /// What a tool gives the host.
 pub struct Tool {
     pub entry: Entry,
-    /// Its panel view, made each time it is turned on or moved.
-    pub view: ViewFactory,
+    /// Its panel view, made each time it is turned on or moved. None for a tool
+    /// that only works in the background.
+    pub view: Option<ViewFactory>,
     /// Its page in the main window, if it has one.
     pub page: Option<Page>,
     /// Runs once, as the application starts.
     pub start: Option<Start>,
+    /// Runs while the tool is on: started when it is turned on, or as Sol starts
+    /// with it on, and dropped when it is turned off.
+    pub while_on: Option<WhileOn>,
     /// Writes the tool's data to disk if it changed.
     pub save: Option<Save>,
     /// Its part of `state.json`, handed back to it at the next start.

@@ -105,6 +105,11 @@ fn parse(host: &Host, path: &str) -> Result<Vec<Command>, String> {
             let tool = s.tool(id).ok_or_else(|| format!("unknown tool `{id}`"))?;
             let ready = tool.enabled && tool.loaded;
             let id = id.to_string();
+            if !tool.has_view && !matches!(rest, ["on"] | ["off"]) {
+                return Err(format!(
+                    "tool `{id}` has nothing to show; it can only be turned on or off"
+                ));
+            }
             match rest {
                 [] | ["show"] | ["toggle"] if !ready => return Err(format!("tool `{id}` is off")),
                 [] | ["show"] => vec![Command::ShowTool(id)],

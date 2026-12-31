@@ -300,11 +300,11 @@ pub fn tool() -> Tool {
             places: &[Place::Top, Place::Bottom],
             window_type: WindowType::Popup,
         },
-        view: Box::new(move |_, cx| {
+        view: Some(Box::new(move |_, cx| {
             Rc::new(PomodoroHandle(
                 cx.new(|cx| PomodoroView::new(view_timer.clone(), false, cx)),
             ))
-        }),
+        })),
         page: Some(Page {
             label: "Pomodoro",
             make: Box::new(move |_, cx| {
@@ -313,6 +313,7 @@ pub fn tool() -> Tool {
             }),
         }),
         start: Some(Box::new(move |cx| spawn_clock(timer, cx))),
+        while_on: None,
         save: None,
         state: None,
         settings: Some(OwnSettings {

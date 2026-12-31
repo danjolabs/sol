@@ -107,13 +107,14 @@ pub fn tool(saved: Option<&Value>) -> Tool {
             places: &[Place::Left, Place::Right],
             window_type: WindowType::Popup,
         },
-        view: Box::new(move |window, cx| {
+        view: Some(Box::new(move |window, cx| {
             Rc::new(BrowserHandle(
                 cx.new(|cx| Browser::new(state.clone(), window, cx)),
             ))
-        }),
+        })),
         page: None,
         start: None,
+        while_on: None,
         save: None,
         state: Some(Box::new(
             move || json!({ "url": *saved_state.url.borrow() }),

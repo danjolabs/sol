@@ -125,6 +125,9 @@ pub struct ToolInfo {
     /// Whether its panel or window takes keyboard focus when it shows this tool.
     pub takes_focus: bool,
     pub enabled: bool,
+    /// It has a view to show in a panel or window; without one it only works in
+    /// the background.
+    pub has_view: bool,
     /// Its view is in its panel or window.
     pub loaded: bool,
     /// Its window, for a `normal` tool.
@@ -154,6 +157,7 @@ impl ToolInfo {
             window_type_setting: entry.window_type,
             takes_focus: false,
             enabled: true,
+            has_view: tool.view.is_some(),
             loaded: false,
             hwnd: None,
             pinned: false,
@@ -530,6 +534,10 @@ impl SolState {
             if let Some(on) = enabled {
                 p.enabled = on;
             }
+            self.own_settings.insert(p.id.clone(), own.own);
+            if !p.has_view {
+                continue;
+            }
             if let Some(focus) = own.focus {
                 p.takes_focus = focus;
             }
@@ -538,7 +546,6 @@ impl SolState {
                 p.window_type_setting = window_type;
             }
             p.hotkey_setting = own.hotkey;
-            self.own_settings.insert(p.id.clone(), own.own);
         }
         self.fix_places();
     }
@@ -560,9 +567,9 @@ impl SolState {
                 t.id.clone(),
                 ToolSettings {
                     enabled: Some(t.enabled),
-                    focus: Some(t.takes_focus),
-                    window_type: Some(t.window_type_setting),
-                    place: Some(t.place),
+                    focus: t.has_view.then_some(t.takes_focus),
+                    window_type: t.has_view.then_some(t.window_type_setting),
+                    place: t.has_view.then_some(t.place),
                     hotkey: t.hotkey_setting.clone(),
                     own: self.own_settings.get(&t.id).cloned().unwrap_or_default(),
                 },
@@ -578,8 +585,10 @@ impl SolState {
     /// A tool whose saved place it doesn't allow goes to its first allowed one.
     fn fix_places(&mut self) {
         for p in &mut self.tools {
-            if !p.places.contains(&p.place) {
-                p.place = p.places[0];
+            if let Some(&first) = p.places.first()
+                && !p.places.contains(&p.place)
+            {
+                p.place = first;
             }
         }
     }
@@ -644,6 +653,7 @@ impl SolState {
                 "window_type_after_restart": p.window_type_setting.as_str(),
                 "takes_focus": p.takes_focus,
                 "enabled": p.enabled,
+                "has_view": p.has_view,
                 "loaded": p.loaded,
                 "hotkey": p.hotkey,
                 "hotkey_error": p.hotkey_error,
@@ -676,6 +686,8 @@ pub struct Host {
     pub state: Shared,
     /// The tools (their `start` already taken).
     tools: Rc<Vec<Tool>>,
+    /// The background work of the tools that are on, by tool id.
+    running: RefCell<BTreeMap<String, Task<()>>>,
     /// What `state.json` holds, so it is written only when that changes.
     saved_state: RefCell<String>,
     pub panels: [PanelHost; 4],
@@ -917,6 +929,7 @@ fn finish_start(
     let host = Rc::new(Host {
         state: state.clone(),
         tools,
+        running: RefCell::default(),
         saved_state: RefCell::default(),
         panels,
         tool_windows,
@@ -1228,9 +1241,25 @@ impl Host {
             .map(|p| p.id.clone())
             .collect();
         for id in enabled {
+            self.set_running(&id, true, cx);
             self.load(&id, cx);
         }
         self.sync_roots(cx);
+    }
+
+    /// Starts or ends a tool's background work.
+    fn set_running(&self, id: &str, on: bool, cx: &mut App) {
+        let mut running = self.running.borrow_mut();
+        if !on {
+            running.remove(id);
+            return;
+        }
+        let tool = self.tools.iter().find(|t| t.entry.id == id);
+        if let Some(while_on) = tool.and_then(|t| t.while_on.as_ref())
+            && !running.contains_key(id)
+        {
+            running.insert(id.to_string(), while_on(cx));
+        }
     }
 
     /// Puts a tool's view in its panel.
@@ -1241,6 +1270,9 @@ impl Host {
         let Some(tool) = self.tools.iter().find(|p| p.entry.id == id) else {
             return;
         };
+        let Some(make_view) = &tool.view else {
+            return;
+        };
         if info.loaded {
             return;
         }
@@ -1249,7 +1281,7 @@ impl Host {
                 let panel = self.panel(info.place);
                 let root = panel.root.clone();
                 let _ = panel.window.update(cx, |_, window, cx| {
-                    let view = (tool.view)(window, cx);
+                    let view = make_view(window, cx);
                     root.update(cx, |root, cx| {
                         root.views.insert(id.to_string(), view);
                         cx.notify();
@@ -1264,7 +1296,7 @@ impl Host {
                 };
                 let root = tw.root.clone();
                 let _ = tw.window.update(cx, |_, window, cx| {
-                    let view = (tool.view)(window, cx);
+                    let view = make_view(window, cx);
                     root.update(cx, |root, cx| {
                         root.view = Some(view);
                         cx.notify();
@@ -1374,6 +1406,7 @@ impl Host {
                         self.dismiss(place, cx);
                     }
                 }
+                self.set_running(&id, on, cx);
                 if on {
                     self.load(&id, cx);
                 } else {

@@ -584,7 +584,11 @@ impl SettingsView {
         let id = &tool.id;
         section(
             &tool.name,
-            "Off takes it out of its panel or hides its window.",
+            if tool.has_view {
+                "Off takes it out of its panel or hides its window."
+            } else {
+                "Works in the background, without a panel or window. Off stops it."
+            },
             Some(toggle(
                 format!("tool-{id}"),
                 tool.enabled,
@@ -593,14 +597,14 @@ impl SettingsView {
             [
                 (tool.window_type_setting != tool.window_type)
                     .then(|| restart_banner(&self.state, tool)),
-                Some(
+                tool.has_view.then(|| {
                     group(
                         Some("In Sol"),
                         None,
                         tool_rows(&self.state, tool, self.tool_hotkey_row(tool, cx)),
                     )
-                    .into_any_element(),
-                ),
+                    .into_any_element()
+                }),
                 self.own_settings.get(id).map(|view| {
                     let title = format!("{}'s own", tool.name);
                     group(Some(&title), None, vec![view.clone().into_any_element()])
