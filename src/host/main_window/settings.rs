@@ -985,22 +985,32 @@ fn try_notification_row(id: &str, name: &str) -> AnyElement {
         title: name.to_string().into(),
         body: "This is how its notifications show.".into(),
     };
-    setting_row(
-        "Try it",
-        Some("Sends one in 5 seconds, time enough to switch to a full-screen app."),
+    let send = |key: &str, label: &'static str, wait: Duration| {
+        let notification = notification.clone();
         button(
-            format!("notifications-{id}-try"),
-            "Send",
+            format!("notifications-{id}-try-{key}"),
+            label,
             false,
             move |_, _, cx| {
                 let notification = notification.clone();
                 cx.spawn(async move |cx| {
-                    cx.background_executor().timer(Duration::from_secs(5)).await;
+                    cx.background_executor().timer(wait).await;
                     cx.update(|cx| notify(notification, cx));
                 })
                 .detach();
             },
-        ),
+        )
+    };
+    let buttons = div()
+        .flex()
+        .flex_none()
+        .gap(px(4.))
+        .child(send("now", "Now", Duration::ZERO))
+        .child(send("later", "After 5s", Duration::from_secs(5)));
+    setting_row(
+        "Try it",
+        Some("After 5s leaves time to switch to a full-screen app."),
+        buttons.into_any_element(),
         false,
     )
 }
