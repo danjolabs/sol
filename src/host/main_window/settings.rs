@@ -285,12 +285,7 @@ impl SettingsView {
     }
 
     fn tool_hotkey_row(&self, t: &ToolInfo, cx: &mut Context<Self>) -> AnyElement {
-        let (detail, failed) = hotkey_detail(
-            &t.hotkey_rejected,
-            &t.hotkey,
-            &t.hotkey_error,
-            "Shows and hides it.",
-        );
+        let failure = hotkey_failure(&t.hotkey_rejected, &t.hotkey, &t.hotkey_error);
         let clear = t
             .hotkey_setting
             .is_some()
@@ -301,16 +296,11 @@ impl SettingsView {
             ("Clear", clear),
             cx,
         );
-        setting_row("Hotkey", Some(&detail), control, failed)
+        setting_row("Hotkey", failure.as_deref(), control, failure.is_some())
     }
 
     fn panel_hotkey_row(&self, p: &Panel, cx: &mut Context<Self>) -> AnyElement {
-        let (detail, failed) = hotkey_detail(
-            &p.hotkey_rejected,
-            &p.hotkey,
-            &p.hotkey_error,
-            "Shows and hides it.",
-        );
+        let failure = hotkey_failure(&p.hotkey_rejected, &p.hotkey, &p.hotkey_error);
         let reset = p
             .hotkey_setting
             .is_some()
@@ -321,22 +311,21 @@ impl SettingsView {
             ("Default", reset),
             cx,
         );
-        setting_row("Hotkey", Some(&detail), control, failed)
+        setting_row("Hotkey", failure.as_deref(), control, failure.is_some())
     }
 }
 
-/// A hotkey row's description: why the last change was refused, else why no
-/// chord is registered, else `normal`. True when it is a failure.
-fn hotkey_detail(
+/// Why the last change of a hotkey was refused, else why it has no chord
+/// registered.
+fn hotkey_failure(
     rejected: &Option<String>,
     chord: &Option<String>,
     error: &Option<String>,
-    normal: &str,
-) -> (String, bool) {
+) -> Option<String> {
     match (rejected, chord, error) {
-        (Some(why), _, _) => (format!("Not changed: {why}"), true),
-        (None, None, Some(why)) => (format!("Not registered: {why}"), true),
-        _ => (normal.to_string(), false),
+        (Some(why), _, _) => Some(format!("Not changed: {why}")),
+        (None, None, Some(why)) => Some(format!("Not registered: {why}")),
+        _ => None,
     }
 }
 
@@ -404,7 +393,7 @@ impl Render for SettingsView {
         // list can scroll to each by index.
         let parts = match self.section.clone() {
             Section::General(_) => vec![
-                heading("General", Some("Applies to all of Sol."), None).into_any_element(),
+                heading("General", None).into_any_element(),
                 self.startup().into_any_element(),
                 self.privacy().into_any_element(),
                 self.notifications().into_any_element(),
@@ -538,9 +527,7 @@ impl SettingsView {
         let hidden = self.state.borrow().hide_from_capture;
         let capture = setting_row(
             "Hide from screen capture",
-            Some(
-                "Screen sharing in calls, recorders and screenshots show what is behind Sol's panels and tool windows.",
-            ),
+            None,
             toggle(
                 "hide-from-capture".into(),
                 hidden,
@@ -550,7 +537,6 @@ impl SettingsView {
         );
         part(
             GeneralPart::Privacy.label(),
-            None,
             vec![group(None, None, vec![capture]).into_any_element()],
         )
     }
@@ -560,7 +546,7 @@ impl SettingsView {
         let at_sign_in = self.state.borrow().at_sign_in;
         let mut rows = vec![setting_row(
             "Start Sol when you sign in",
-            Some("Sol starts with Windows, ready for its hotkeys."),
+            None,
             toggle(
                 "start-at-sign-in".into(),
                 at_sign_in.starts(),
@@ -578,7 +564,7 @@ impl SettingsView {
         if at_sign_in.starts() {
             rows.push(nested(setting_row(
                 "Start minimized",
-                Some("Signing in starts Sol in the tray, without this window."),
+                None,
                 toggle(
                     "start-minimized".into(),
                     at_sign_in.starts_minimized(),
@@ -596,7 +582,6 @@ impl SettingsView {
         }
         part(
             GeneralPart::Startup.label(),
-            None,
             vec![group(None, None, rows).into_any_element()],
         )
     }
@@ -616,15 +601,13 @@ impl SettingsView {
         );
         let restart = setting_row(
             "Restart Sol",
-            Some("Applies what waits for a restart, such as a tool's window type."),
+            None,
             button("restart", "Restart", false, send(state, Command::Restart)),
             false,
         );
         let quit = setting_row(
             "Quit Sol",
-            Some(
-                "Closing this window keeps Sol running in the tray. Quitting stops the hotkeys and panels.",
-            ),
+            None,
             button("quit", "Quit", true, send(state, Command::Quit)),
             false,
         );
@@ -641,7 +624,6 @@ impl SettingsView {
         let update = update_row(state);
         part(
             GeneralPart::About.label(),
-            None,
             vec![
                 group(None, None, vec![version, update]).into_any_element(),
                 group(None, None, vec![file, restart, quit]).into_any_element(),
@@ -661,7 +643,6 @@ impl SettingsView {
         rows.push(try_notification_row("sol", Rc::new(sample)));
         part(
             GeneralPart::Notifications.label(),
-            Some("How Sol's tools reach you, unless a tool has settings of its own for it."),
             vec![group(None, None, rows).into_any_element()],
         )
     }
@@ -671,10 +652,6 @@ impl SettingsView {
         let panel = &panels[self.panel.index()];
         part(
             GeneralPart::Panels.label(),
-            Some(
-                "Docked to the screen edges, for popup tools. Pick a panel on the map or in the \
-                 list; drag a panel's inner edge to resize it.",
-            ),
             vec![
                 self.panel_map(&panels, cx).into_any_element(),
                 panel_editor(&self.state, panel, self.panel_hotkey_row(panel, cx))
@@ -689,11 +666,6 @@ impl SettingsView {
     /// Sol's for it.
     fn tool_section(&self, tool: &ToolInfo, cx: &mut Context<Self>) -> impl IntoElement {
         let id = &tool.id;
-        let description = match (tool.enabled, tool.has_view) {
-            (true, true) => "Off takes it out of its panel or hides its window.",
-            (true, false) => "Works in the background, without a panel or window. Off stops it.",
-            (false, _) => "Off. Turn it on to use it and see its settings.",
-        };
         let switch = toggle(
             format!("tool-{id}"),
             tool.enabled,
@@ -704,7 +676,7 @@ impl SettingsView {
             .flex()
             .flex_col()
             .gap(px(20.))
-            .child(heading(&tool.name, Some(description), Some(switch)));
+            .child(heading(&tool.name, Some(switch)));
         if !tool.enabled {
             return page;
         }
@@ -920,26 +892,12 @@ fn tool_rows(state: &Shared, t: &ToolInfo, hotkey_row: AnyElement) -> Vec<AnyEle
             disabled_segment(key, place.short_label())
         }
     }));
-    let place_detail = match t.window_type {
-        WindowType::Popup => "The panel it shows in.",
-        WindowType::Normal => "Where its own window first opens.",
-    };
     vec![
+        setting_row("Window type", None, window_types.into_any_element(), false),
+        setting_row("Place", None, places.into_any_element(), false),
         setting_row(
-            "Window type",
-            Some("In a panel with other tools, or a window of its own. Applies on restart."),
-            window_types.into_any_element(),
-            false,
-        ),
-        setting_row(
-            "Place",
-            Some(place_detail),
-            places.into_any_element(),
-            false,
-        ),
-        setting_row(
-            "Takes the keyboard",
-            Some("When it shows. Off: the app underneath keeps it until you click in."),
+            "Focus when shown",
+            None,
             toggle(
                 format!("focus-{id}"),
                 t.takes_focus,
@@ -974,11 +932,7 @@ fn tool_notification_rows(state: &Shared, t: &ToolInfo, notifier: &Notifier) -> 
     });
     rows.push(setting_row(
         "How they show",
-        Some(if t.notifications.is_some() {
-            "For this tool only."
-        } else {
-            "As in General, under Notifications."
-        }),
+        None,
         div()
             .flex()
             .flex_none()
@@ -1018,14 +972,7 @@ fn notification_rows(
     });
     let mut rows = vec![setting_row(
         "Shown by",
-        Some(match settings.kind {
-            NotificationType::System => {
-                "Windows applies Do Not Disturb and its full-screen rules, and keeps missed ones."
-            }
-            NotificationType::Sol => {
-                "A card at the bottom right for 6 seconds. Missed ones aren't kept."
-            }
-        }),
+        None,
         div()
             .flex()
             .flex_none()
@@ -1037,7 +984,7 @@ fn notification_rows(
     if settings.kind == NotificationType::Sol {
         rows.push(nested(setting_row(
             "Show over full screen",
-            Some("Off: skipped, sound included, while an app, a game or a presentation is full screen."),
+            None,
             toggle(
                 format!("notifications-{key}-over-full-screen"),
                 settings.over_full_screen,
@@ -1053,7 +1000,7 @@ fn notification_rows(
         )));
         rows.push(nested(setting_row(
             "Show during Do Not Disturb",
-            Some("Off: skipped, sound included. Windows can turn Do Not Disturb on by itself for full-screen apps."),
+            None,
             toggle(
                 format!("notifications-{key}-during-do-not-disturb"),
                 settings.during_do_not_disturb,
@@ -1095,12 +1042,7 @@ fn try_notification_row(id: &str, sample: SampleNotification) -> AnyElement {
         .gap(px(4.))
         .child(send("now", "Now", Duration::ZERO))
         .child(send("later", "After 5s", Duration::from_secs(5)));
-    setting_row(
-        "Try it",
-        Some("After 5s leaves time to switch to a full-screen app."),
-        buttons.into_any_element(),
-        false,
-    )
+    setting_row("Try it", None, buttons.into_any_element(), false)
 }
 
 /// The latest release, and a button to look for it or install it.
@@ -1115,23 +1057,19 @@ fn update_row(state: &Shared) -> AnyElement {
         )
     };
     let (detail, control, warn) = match &status {
-        UpdateStatus::Unchecked => (
-            "From the GitHub releases, through the GitHub CLI (gh).".to_string(),
-            check(),
-            false,
-        ),
+        UpdateStatus::Unchecked => (String::new(), check(), false),
         UpdateStatus::Checking => ("Checking…".to_string(), div().into_any_element(), false),
-        UpdateStatus::UpToDate => ("Sol is up to date.".to_string(), check(), false),
+        UpdateStatus::UpToDate => ("Up to date".to_string(), check(), false),
         UpdateStatus::Available(release) if !sol_identity::PRODUCTION => (
-            format!(
-                "{} is out, for the installed Sol; a development build doesn't install it.",
-                release.version
-            ),
+            format!("{} is available for the installed Sol", release.version),
             check(),
             false,
         ),
         UpdateStatus::Available(release) => (
-            format!("{} is out. Sol restarts to install it.", release.version),
+            format!(
+                "{} is available. Installing it restarts Sol.",
+                release.version
+            ),
             button(
                 "install-update",
                 "Update",
@@ -1141,13 +1079,14 @@ fn update_row(state: &Shared) -> AnyElement {
             false,
         ),
         UpdateStatus::Installing(version) => (
-            format!("Downloading {version}; Sol restarts when it is installed."),
+            format!("Downloading {version}…"),
             div().into_any_element(),
             false,
         ),
         UpdateStatus::Failed(error) => (error.clone(), check(), true),
     };
-    setting_row("Updates", Some(&detail), control, warn)
+    let detail = Some(detail.as_str()).filter(|detail| !detail.is_empty());
+    setting_row("Updates", detail, control, warn)
 }
 
 /// Says a tool's window type changes on restart, with a button for it.
@@ -1198,7 +1137,7 @@ fn panel_editor(state: &Shared, p: &Panel, hotkey_row: AnyElement) -> impl IntoE
     let mut rows = vec![
         setting_row(
             "On",
-            Some("Off: its hotkey does nothing and it stays hidden."),
+            None,
             toggle(
                 format!("panel-on-{}", place.as_str()),
                 p.enabled,
@@ -1289,46 +1228,31 @@ fn panel_editor(state: &Shared, p: &Panel, hotkey_row: AnyElement) -> impl IntoE
     group(None, None, rows)
 }
 
-/// A page's title and one-line description, with `control` beside them.
-fn heading(title: &str, description: Option<&str>, control: Option<AnyElement>) -> gpui_kit::Div {
-    titled(20., title, description)
+/// A page's title, with `control` beside it.
+fn heading(title: &str, control: Option<AnyElement>) -> gpui_kit::Div {
+    div()
         .max_w(px(SECTION_WIDTH))
+        .flex()
+        .items_center()
+        .justify_between()
+        .child(titled(20., title))
         .children(control)
 }
 
 /// A part of the General page: a title smaller than the page's, then its groups.
-fn part(title: &str, description: Option<&str>, groups: Vec<AnyElement>) -> gpui_kit::Div {
+fn part(title: &str, groups: Vec<AnyElement>) -> gpui_kit::Div {
     div()
         .max_w(px(SECTION_WIDTH))
         .flex()
         .flex_col()
         .gap(px(12.))
-        .child(titled(15., title, description))
+        .child(titled(15., title))
         .children(groups)
 }
 
-fn titled(size: f32, title: &str, description: Option<&str>) -> gpui_kit::Div {
+fn titled(size: f32, title: &str) -> gpui_kit::Div {
     div()
-        .flex()
-        .items_start()
-        .justify_between()
-        .gap(px(16.))
-        .child(
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(4.))
-                .child(
-                    div()
-                        .text_size(px(size))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .child(SharedString::from(title.to_string())),
-                )
-                .children(description.map(|description| {
-                    div()
-                        .text_size(px(13.))
-                        .text_color(rgb(theme::MUTED))
-                        .child(SharedString::from(description.to_string()))
-                })),
-        )
+        .text_size(px(size))
+        .font_weight(FontWeight::SEMIBOLD)
+        .child(SharedString::from(title.to_string()))
 }

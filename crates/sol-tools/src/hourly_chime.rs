@@ -356,18 +356,8 @@ impl ChimeSettings {
         );
         vec![
             setting_row("Days", None, days.into_any_element(), false),
-            setting_row(
-                "From",
-                Some("The first hour it rings, on a 24-hour clock."),
-                from,
-                false,
-            ),
-            setting_row(
-                "Until",
-                Some("The last hour it rings: 18 includes 6 PM."),
-                until,
-                false,
-            ),
+            setting_row("First hour", None, from, false),
+            setting_row("Last hour", None, until, false),
         ]
     }
 

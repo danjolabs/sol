@@ -691,7 +691,7 @@ impl PomodoroSettings {
         let (timer, changed) = (self.timer.clone(), self.changed.clone());
         let mut rows = vec![setting_row(
             "Notify when a phase ends",
-            Some("With the phase that starts and the round."),
+            None,
             toggle("pomodoro-chime".into(), config.chime, move |_, _, _| {
                 Self::change(&timer, &changed, |config| config.chime = !config.chime)
             }),

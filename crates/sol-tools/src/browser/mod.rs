@@ -495,12 +495,7 @@ impl Render for BrowserSettings {
             .border_color(rgb(theme::BORDER))
             .text_size(px(12.))
             .child(Input::new(&self.home));
-        setting_row(
-            "Home page",
-            Some("Where a new browser starts and Home goes."),
-            field.into_any_element(),
-            false,
-        )
+        setting_row("Home page", None, field.into_any_element(), false)
     }
 }
 
