@@ -915,7 +915,7 @@ fn tool_notification_rows(state: &Shared, t: &ToolInfo, notifier: &Notifier) -> 
     let id = &t.id;
     let sols = state.borrow().notifications;
     let choices = [
-        ("default", "Default", None),
+        ("default", "Same as General", None),
         ("custom", "Custom", Some(t.notifications.unwrap_or(sols))),
     ]
     .map(|(key, label, settings)| {
@@ -926,7 +926,12 @@ fn tool_notification_rows(state: &Shared, t: &ToolInfo, notifier: &Notifier) -> 
             send(state, Command::SetToolNotifications(id.clone(), settings)),
         )
     });
-    rows.push(setting_row("How they show", None, segments(choices), false));
+    rows.push(setting_row(
+        "Notification settings",
+        None,
+        segments(choices),
+        false,
+    ));
     if let Some(settings) = t.notifications {
         let custom = notification_rows(state, id, settings, |settings| {
             Command::SetToolNotifications(id.clone(), Some(settings))
@@ -1112,7 +1117,7 @@ fn panel_editor(state: &Shared, p: &Panel, hotkey_row: AnyElement) -> impl IntoE
 
     let mut rows = vec![
         setting_row(
-            "On",
+            "Show this panel",
             None,
             toggle(
                 format!("panel-on-{}", place.as_str()),

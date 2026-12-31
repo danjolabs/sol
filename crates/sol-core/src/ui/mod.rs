@@ -22,6 +22,8 @@ const DROPDOWN_WIDTH: f32 = 132.;
 const CONTROL_HEIGHT: f32 = 28.;
 /// Fits a row with a control, so that rows are equally high.
 const ROW_HEIGHT: f32 = 48.;
+/// The opacity of whatever can't be used right now.
+const DISABLED: f32 = 0.5;
 const ICONS: &str = "Segoe Fluent Icons";
 
 /// Rows in a rounded box, under an optional title and hint.
@@ -143,7 +145,7 @@ pub fn toggle(
             if on {
                 el.justify_end().bg(rgb(theme::ON))
             } else {
-                el.justify_start().bg(rgba(0x0000000f))
+                el.justify_start().bg(rgb(theme::OFF))
             }
         })
         .on_click(on_click)
@@ -163,7 +165,7 @@ pub fn disabled_toggle_row(name: &str) -> AnyElement {
     div()
         .flex()
         .flex_col()
-        .opacity(0.5)
+        .opacity(DISABLED)
         .child(setting_row(name, None, switch, false))
         .into_any_element()
 }
@@ -197,20 +199,17 @@ pub fn stepper(id: String, value: f32, steps: Steps, on_change: OnChange) -> Any
             .font_family(ICONS)
             .text_size(px(12.))
             .line_height(relative(1.))
+            .bg(rgb(theme::CHROME))
+            .border_1()
+            .border_color(rgb(theme::BORDER))
             .map(|el| {
                 if enabled {
-                    el.bg(rgb(theme::CHROME))
-                        .border_1()
-                        .border_color(rgb(theme::BORDER))
-                        .hover(|style| style.bg(rgb(theme::RAISED)))
-                        .on_click({
-                            let on_change = on_change.clone();
-                            move |_, _, cx| on_change(to, cx)
-                        })
+                    el.hover(|style| style.bg(rgb(theme::RAISED))).on_click({
+                        let on_change = on_change.clone();
+                        move |_, _, cx| on_change(to, cx)
+                    })
                 } else {
-                    el.text_color(rgb(theme::BORDER))
-                        .border_1()
-                        .border_color(rgb(theme::BORDER))
+                    el.opacity(DISABLED)
                 }
             })
             .child(glyph)
@@ -504,8 +503,7 @@ pub fn dropdown<T: Copy + PartialEq + 'static>(
 /// A place the tool doesn't allow: shown, greyed out, not clickable.
 pub fn disabled_segment(id: String, caption: &'static str) -> AnyElement {
     segment_box(id, caption)
-        .text_color(rgb(theme::DIM))
-        .opacity(0.5)
+        .opacity(DISABLED)
         .into_any_element()
 }
 
@@ -527,13 +525,13 @@ pub fn fixed_button(
         .text_size(px(12.))
         .border_1()
         .border_color(rgb(theme::BORDER))
+        .bg(rgb(theme::CHROME))
+        .text_color(rgb(theme::FOREGROUND))
         .map(|el| {
             if enabled {
-                el.bg(rgb(theme::CHROME))
-                    .text_color(rgb(theme::FOREGROUND))
-                    .hover(|style| style.bg(rgb(theme::RAISED)))
+                el.hover(|style| style.bg(rgb(theme::RAISED)))
             } else {
-                el.text_color(rgb(theme::BORDER))
+                el.opacity(DISABLED)
             }
         })
         .child(label)

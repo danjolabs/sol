@@ -14,6 +14,8 @@ pub const SOLID: u32 = 0x18181b;
 pub const SOLID_FOREGROUND: u32 = 0xfafafa;
 pub const ERROR: u32 = 0xdc2626;
 pub const ON: u32 = 0x30a46c;
+/// A switch that is off: as easy to see as one that is on.
+pub const OFF: u32 = 0x8e8e96;
 /// A control that is taking input, such as a hotkey being recorded.
 pub const FOCUS: u32 = 0x2563eb;
 /// Something waiting on the user, such as a restart.
