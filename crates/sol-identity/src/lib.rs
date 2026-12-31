@@ -22,7 +22,7 @@ pub const PIPE_NAME: &str = if PRODUCTION {
     r"\\.\pipe\sol-dev-control"
 };
 
-/// The application id of its windows.
+/// The application id of its windows and its notifications.
 pub const APP_ID: &str = if PRODUCTION {
     "danjolabs-sol"
 } else {

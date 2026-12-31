@@ -2,4 +2,5 @@
 
 pub mod native;
 pub mod startup;
+pub mod toast;
 pub mod win;

@@ -817,6 +817,46 @@ mod imp {
         }
     }
 
+    /// Keeps a click on the window from making it the active one.
+    pub fn never_activate(h: NativeHandle) {
+        use windows_sys::Win32::UI::{
+            Shell::{DefSubclassProc, SetWindowSubclass},
+            WindowsAndMessaging::{MA_NOACTIVATE, WM_MOUSEACTIVATE},
+        };
+        // GPUI answers this message itself, always with "activate".
+        unsafe extern "system" fn answer(
+            h: HWND,
+            message: u32,
+            wparam: WPARAM,
+            lparam: LPARAM,
+            _id: usize,
+            _data: usize,
+        ) -> LRESULT {
+            if message == WM_MOUSEACTIVATE {
+                return MA_NOACTIVATE as LRESULT;
+            }
+            unsafe { DefSubclassProc(h, message, wparam, lparam) }
+        }
+        unsafe {
+            SetWindowSubclass(hwnd(h), Some(answer), 1, 0);
+        }
+    }
+
+    /// Whether an app, a game or a presentation fills the screen.
+    pub fn full_screen() -> bool {
+        use windows_sys::Win32::UI::Shell::{
+            QUNS_BUSY, QUNS_PRESENTATION_MODE, QUNS_RUNNING_D3D_FULL_SCREEN,
+            SHQueryUserNotificationState,
+        };
+        let mut state = 0;
+        let result = unsafe { SHQueryUserNotificationState(&mut state) };
+        result == 0
+            && matches!(
+                state,
+                QUNS_BUSY | QUNS_RUNNING_D3D_FULL_SCREEN | QUNS_PRESENTATION_MODE
+            )
+    }
+
     /// The cursor's screen position in physical pixels.
     pub fn cursor_pos() -> Option<(i32, i32)> {
         use windows_sys::Win32::{Foundation::POINT, UI::WindowsAndMessaging::GetCursorPos};
@@ -881,6 +921,10 @@ mod imp {
     pub fn set_topmost(_: NativeHandle, _: bool) {}
     pub fn set_alpha(_: NativeHandle, _: Option<u8>) {}
     pub fn set_click_through(_: NativeHandle, _: bool) {}
+    pub fn never_activate(_: NativeHandle) {}
+    pub fn full_screen() -> bool {
+        false
+    }
     pub fn cursor_pos() -> Option<(i32, i32)> {
         None
     }

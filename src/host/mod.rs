@@ -5,6 +5,7 @@
 //! - `panel.rs`: a panel window's root view.
 //! - `tool_window.rs`: a `normal` tool's window.
 //! - `main_window/`: the main window and its Settings page.
+//! - `notifications.rs`: the tools' notifications, through Windows or in a card.
 //! - `files/`: `settings.json` and `state.json`.
 //! - `control.rs`, `control_client.rs`: `sol://` URLs and the control pipe.
 
@@ -12,6 +13,7 @@ mod control;
 pub mod control_client;
 mod files;
 mod main_window;
+mod notifications;
 mod panel;
 mod tool_window;
 mod update;
@@ -40,7 +42,7 @@ use crate::platform::{
 pub use control::unregister_scheme;
 pub use files::state::{StateFile, WindowState};
 use files::{
-    setting::{PanelSettings, SettingsFile, ToolSettings},
+    setting::{NotificationSettings, PanelSettings, SettingsFile, ToolSettings},
     state::{PanelState, WindowMode},
 };
 use panel::PanelRoot;
@@ -359,6 +361,7 @@ pub enum Command {
         margin_y: f32,
     },
     SetHideFromCapture(bool),
+    SetNotifications(NotificationSettings),
     /// Whether signing in to Windows starts Sol.
     SetStartAtSignIn(bool),
     /// Whether a tool's panel or window takes the keyboard from the next time it shows.
@@ -407,6 +410,7 @@ pub struct SolState {
     pub tools: Vec<ToolInfo>,
     pub panels: [Panel; 4],
     pub hide_from_capture: bool,
+    pub notifications: NotificationSettings,
     /// As Windows had it when last read; not in `settings.json`.
     pub start_at_sign_in: bool,
     pub update: UpdateStatus,
@@ -450,6 +454,7 @@ impl SolState {
             tools: tools.iter().map(ToolInfo::built_in).collect(),
             panels: Place::ALL.map(Panel::new),
             hide_from_capture: true,
+            notifications: NotificationSettings::default(),
             start_at_sign_in: startup::starts_at_sign_in(),
             update: UpdateStatus::default(),
             windows,
@@ -518,6 +523,7 @@ impl SolState {
             panel.hotkey_setting = v.hotkey.clone();
         }
         self.hide_from_capture = saved.hide_from_capture;
+        self.notifications = saved.notifications;
         for p in &mut self.tools {
             let own = saved.tools.get(&p.id).cloned().unwrap_or_default();
             let place = own
@@ -576,6 +582,7 @@ impl SolState {
             );
         }
         file.hide_from_capture = self.hide_from_capture;
+        file.notifications = self.notifications;
         let path = settings_path();
         if let Err(error) = file.write(&path) {
             eprintln!("sol: could not write {}: {error}", path.display());
@@ -642,6 +649,7 @@ impl SolState {
             "revision": self.revision.get() as f64,
             "panels": self.panels.iter().map(Panel::snapshot).collect::<Vec<_>>(),
             "hide_from_capture": self.hide_from_capture,
+            "notifications": self.notifications,
             "start_at_sign_in": self.start_at_sign_in,
             "page_request": { "id": self.page_request.0 as f64, "page": self.page_request.1 },
             "tools": self.tools.iter().map(|p| json!({
@@ -749,6 +757,7 @@ fn panel_options(cx: &App) -> WindowOptions {
 /// hotkeys, serves the control pipe and starts the loops. `startup_command`
 /// is a `sol://` URL Sol was launched with.
 pub fn start(state: Shared, mut tools: Vec<Tool>, startup_command: Option<String>, cx: &mut App) {
+    notifications::install(state.clone(), cx);
     for tool in &mut tools {
         if let Some(start) = tool.start.take() {
             start(cx);
@@ -1593,6 +1602,12 @@ impl Host {
                 };
                 s.log(line);
                 s.save_settings();
+            }
+            Command::SetNotifications(settings) => {
+                let mut s = self.state.borrow_mut();
+                s.notifications = settings;
+                s.save_settings();
+                s.revision.bump();
             }
             Command::ShowTool(id) => self.show_tool(&id, cx),
             Command::HideTool(id) => self.hide_tool(&id, cx),

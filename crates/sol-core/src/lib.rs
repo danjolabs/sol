@@ -2,6 +2,7 @@
 //! their settings are built from, and where data lives.
 
 mod chime;
+mod notify;
 mod place;
 mod revision;
 mod tool;
@@ -10,6 +11,7 @@ pub mod ui;
 use std::path::PathBuf;
 
 pub use chime::chime;
+pub use notify::{Notification, notify, set_notifier};
 pub use place::{Place, WindowType};
 pub use revision::Revision;
 pub use tool::{

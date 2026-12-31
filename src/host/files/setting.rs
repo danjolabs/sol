@@ -24,6 +24,7 @@ pub struct SettingsFile {
     /// 2004 and later.
     #[serde(default = "on")]
     pub hide_from_capture: bool,
+    pub notifications: NotificationSettings,
     /// Older names for `tools.<id>.place` and `tools.<id>.enabled`: read, never written.
     #[serde(skip_serializing)]
     #[schemars(skip)]
@@ -37,6 +38,26 @@ pub struct SettingsFile {
     #[serde(skip_serializing)]
     #[schemars(skip)]
     pub plugins_enabled: BTreeMap<String, bool>,
+}
+
+/// How the tools' notifications show.
+#[derive(Serialize, Deserialize, JsonSchema, Default, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(default)]
+pub struct NotificationSettings {
+    #[serde(rename = "type")]
+    pub kind: NotificationType,
+    /// `sol` only: shows them over a full-screen app too. Off: skipped then.
+    pub over_full_screen: bool,
+}
+
+#[derive(Serialize, Deserialize, JsonSchema, Default, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum NotificationType {
+    /// The system's: it applies Do Not Disturb and keeps missed ones.
+    #[default]
+    System,
+    /// A card of Sol's own, which ignores Do Not Disturb.
+    Sol,
 }
 
 /// One tool's settings. Unset: the tool's own default.
@@ -295,6 +316,23 @@ mod tests {
         }
         assert!(!schema.contains("plugin_places"));
         assert!(!schema.contains("tool_places"));
+    }
+
+    #[test]
+    fn reads_notification_settings() {
+        let read = |text| {
+            serde_json::from_str::<SettingsFile>(text)
+                .unwrap()
+                .notifications
+        };
+        assert_eq!(read("{}"), NotificationSettings::default());
+        assert_eq!(
+            read(r#"{ "notifications": { "type": "sol", "over_full_screen": true } }"#),
+            NotificationSettings {
+                kind: NotificationType::Sol,
+                over_full_screen: true
+            }
+        );
     }
 
     #[test]

@@ -2,7 +2,7 @@
 //! the picked section. Every change is a `Command` for the host, which applies
 //! and saves it.
 
-use std::{collections::HashMap, rc::Rc};
+use std::{collections::HashMap, rc::Rc, time::Duration};
 
 use gpui_kit::{
     AnyElement, AnyView, App, ClickEvent, Context, FocusHandle, FontWeight,
@@ -11,7 +11,7 @@ use gpui_kit::{
     Styled as _, Subscription, Window, div, prelude::FluentBuilder as _, px, rgb, rgba,
 };
 use sol_core::{
-    Place, WindowType,
+    Notification, Place, WindowType, notify,
     ui::{
         OnChange, Steps, button, disabled_segment, fixed_button, group, segment, setting_row,
         stepper, theme, toggle,
@@ -19,7 +19,9 @@ use sol_core::{
 };
 
 use crate::host::{
-    Command, Panel, Shared, ToolInfo, limits, settings_path,
+    Command, Panel, Shared, ToolInfo,
+    files::setting::{NotificationSettings, NotificationType},
+    limits, settings_path,
     update::{CURRENT, UpdateStatus},
 };
 use crate::platform::win::Chord;
@@ -46,6 +48,7 @@ enum Section {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum GeneralPart {
     Configuration,
+    Notifications,
     Panels,
 }
 
@@ -365,6 +368,7 @@ impl Render for SettingsView {
         let parts = match self.section.clone() {
             Section::General(_) => vec![
                 self.configuration().into_any_element(),
+                self.notifications().into_any_element(),
                 self.panels(cx).into_any_element(),
             ],
             Section::Tool(id) => match tools.iter().find(|t| t.id == id) {
@@ -464,6 +468,7 @@ impl SettingsView {
                 .when(general, |el| el.text_color(rgb(theme::FOREGROUND))),
             )
             .child(part(GeneralPart::Configuration, "Configuration", cx))
+            .child(part(GeneralPart::Notifications, "Notifications", cx))
             .child(part(GeneralPart::Panels, "Panels", cx))
             .child(
                 div()
@@ -559,6 +564,88 @@ impl SettingsView {
                 group(None, None, vec![file, restart, quit]).into_any_element(),
                 group(None, None, vec![version, update]).into_any_element(),
             ],
+        )
+    }
+
+    fn notifications(&self) -> impl IntoElement {
+        let state = &self.state;
+        let settings = state.borrow().notifications;
+        let kinds = [
+            (NotificationType::System, "Windows"),
+            (NotificationType::Sol, "Sol"),
+        ]
+        .map(|(kind, label)| {
+            segment(
+                format!("notifications-{label}"),
+                label,
+                settings.kind == kind,
+                send(
+                    state,
+                    Command::SetNotifications(NotificationSettings { kind, ..settings }),
+                ),
+            )
+        });
+        let mut rows = vec![setting_row(
+            "Shown by",
+            Some(match settings.kind {
+                NotificationType::System => {
+                    "Windows applies Do Not Disturb and its full-screen rules, and keeps missed ones."
+                }
+                NotificationType::Sol => {
+                    "A card at the bottom right, even during Do Not Disturb. Missed ones aren't kept."
+                }
+            }),
+            div()
+                .flex()
+                .flex_none()
+                .gap(px(4.))
+                .children(kinds)
+                .into_any_element(),
+            false,
+        )];
+        if settings.kind == NotificationType::Sol {
+            let over_full_screen = !settings.over_full_screen;
+            rows.push(setting_row(
+                "Show over full screen",
+                Some("Off: skipped, sound included, while an app, a game or a presentation is full screen."),
+                toggle(
+                    "notifications-over-full-screen".into(),
+                    settings.over_full_screen,
+                    send(
+                        state,
+                        Command::SetNotifications(NotificationSettings {
+                            over_full_screen,
+                            ..settings
+                        }),
+                    ),
+                ),
+                false,
+            ));
+        }
+        rows.push(setting_row(
+            "Try it",
+            Some("Sends one in 5 seconds, time enough to switch to a full-screen app."),
+            button("notifications-try", "Send", false, |_, _, cx| {
+                cx.spawn(async move |cx| {
+                    cx.background_executor().timer(Duration::from_secs(5)).await;
+                    cx.update(|cx| {
+                        let notification = Notification {
+                            id: "try",
+                            title: "A notification".into(),
+                            body: "This is how Sol's tools reach you.".into(),
+                        };
+                        notify(notification, cx)
+                    });
+                })
+                .detach();
+            }),
+            false,
+        ));
+        section(
+            "Notifications",
+            "How Sol's tools reach you, such as the hourly chime.",
+            None,
+            vec![group(None, None, rows).into_any_element()],
         )
     }
 

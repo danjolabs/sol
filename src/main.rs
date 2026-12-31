@@ -73,8 +73,6 @@ fn main() {
     let state = host::SolState::new(&tools, &saved, windows);
 
     gpui_kit::application().run(move |cx: &mut App| {
-        // Before any window opens; notifications need it too.
-        cx.set_app_identity("danjolabs-sol", "Sol");
         // GPUI Base: inputs and the global theme.
         gpui_kit::init(cx);
         let theme = gpui_kit::base::Theme::global_mut(cx);

@@ -4,13 +4,13 @@
 use std::{cell::RefCell, rc::Rc, sync::Arc, time::Duration};
 
 use gpui_kit::{
-    App, AppContext as _, Context, IntoElement, ParentElement as _, Render, Styled as _,
-    SystemNotification, Task, Window, div, px,
+    App, AppContext as _, Context, IntoElement, ParentElement as _, Render, Styled as _, Task,
+    Window, div, px,
 };
 use jiff::{Timestamp, ZonedDateTime};
 use serde_json::{Map, Value, json};
 use sol_core::{
-    Entry, OwnSettings, Place, Revision, Tool, WindowType, chime,
+    Entry, Notification, OwnSettings, Place, Revision, Tool, WindowType, notify,
     ui::{Steps, button, segment, setting_row, stepper},
 };
 
@@ -205,16 +205,13 @@ fn strikes(hour: &mut Timestamp, now: &ZonedDateTime) -> bool {
     std::mem::replace(hour, current) != current && now.minute() == 0
 }
 
-fn ring(now: &ZonedDateTime, cx: &App) {
-    cx.show_system_notification(SystemNotification {
-        // One tag, so that a missed hour is replaced instead of piling up.
-        tag: ID.into(),
+fn ring(now: &ZonedDateTime, cx: &mut App) {
+    let notification = Notification {
+        id: ID,
         title: time_label(now).into(),
         body: NAME.into(),
-        actions: Vec::new(),
-    });
-    // GPUI's notifications are silent.
-    chime();
+    };
+    notify(notification, cx);
 }
 
 /// `3:00 PM`.
