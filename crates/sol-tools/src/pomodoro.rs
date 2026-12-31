@@ -1,5 +1,5 @@
-//! The pomodoro: a timer that ends phases on time, with a chime, even with
-//! every panel hidden; and its view, in a panel and as a page.
+//! The pomodoro: a timer that ends phases on time, with a notification, even
+//! with every panel hidden; and its view, in a panel and as a page.
 
 use std::{
     cell::RefCell,
@@ -10,13 +10,13 @@ use std::{
 
 use gpui_kit::{
     App, AppContext as _, Context, FocusHandle, FontWeight, InteractiveElement as _, IntoElement,
-    ParentElement as _, Render, SharedString, StatefulInteractiveElement as _, Styled as _, Window,
-    div, prelude::FluentBuilder as _, px, relative, rgb,
+    ParentElement as _, Render, SharedString, StatefulInteractiveElement as _, Styled as _, Task,
+    Window, div, prelude::FluentBuilder as _, px, relative, rgb,
 };
 
 use serde_json::{Map, Value, json};
 use sol_core::{
-    Entry, OwnSettings, Page, Place, Revision, Tool, ToolView, WindowType, chime,
+    Entry, Notification, OwnSettings, Page, Place, Revision, Tool, ToolView, WindowType, notify,
     ui::{Steps, setting_row, stepper, toggle},
 };
 
@@ -118,6 +118,7 @@ const NUMBERS: [Number; 4] = [
     },
 ];
 
+const ID: &str = "pomodoro";
 const CHIME_KEY: &str = "chime";
 
 impl Config {
@@ -174,7 +175,7 @@ impl Config {
             .collect();
         keys.insert(
             CHIME_KEY.into(),
-            json!({ "type": "boolean", "default": true, "description": "Chime when a phase ends" }),
+            json!({ "type": "boolean", "default": true, "description": "Notify when a phase ends" }),
         );
         Value::Object(keys)
     }
@@ -229,6 +230,22 @@ impl Pomodoro {
         };
     }
 
+    fn pause(&mut self) {
+        self.clock = Clock::Paused(self.remaining());
+    }
+
+    /// Says which phase has started: "Short break", "5 min · Round 2 of 4".
+    fn announcement(&self) -> Notification {
+        let rounds = self.config.rounds_before_long;
+        let round = (self.round - 1) % rounds + 1;
+        let minutes = self.duration(self.phase).as_secs() / 60;
+        Notification {
+            id: ID.into(),
+            title: self.phase.label().into(),
+            body: format!("{minutes} min · Round {round} of {rounds}").into(),
+        }
+    }
+
     /// Moves to the next phase, keeping the clock running or paused as it was.
     fn advance(&mut self) {
         self.phase = match self.phase {
@@ -275,6 +292,9 @@ impl Pomodoro {
 
 struct Timer {
     pomodoro: Pomodoro,
+    /// The clocks that are going: none while the tool is off, and two for a
+    /// moment when it is turned off and on again.
+    clocks: u32,
     revision: Arc<Revision>,
 }
 
@@ -284,6 +304,7 @@ type Shared = Rc<RefCell<Timer>>;
 pub fn tool() -> Tool {
     let timer: Shared = Rc::new(RefCell::new(Timer {
         pomodoro: Pomodoro::new(Config::default()),
+        clocks: 0,
         revision: Arc::default(),
     }));
     let view_timer = timer.clone();
@@ -293,7 +314,7 @@ pub fn tool() -> Tool {
         (timer.clone(), timer.clone(), timer.clone(), changed.clone());
     Tool {
         entry: Entry {
-            id: "pomodoro",
+            id: ID,
             name: "Pomodoro",
             place: Place::Top,
             // A short bar.
@@ -312,9 +333,9 @@ pub fn tool() -> Tool {
                     .into()
             }),
         }),
-        start: Some(Box::new(move |cx| spawn_clock(timer, cx))),
-        while_on: None,
-        notifies: false,
+        start: None,
+        while_on: Some(Box::new(move |cx| spawn_clock(timer.clone(), cx))),
+        notifies: true,
         save: None,
         state: None,
         settings: Some(OwnSettings {
@@ -337,28 +358,56 @@ pub fn tool() -> Tool {
     }
 }
 
-/// Ends phases on time even when no panel is shown (with a chime), and bumps
-/// the revision whenever the displayed second changes.
-fn spawn_clock(shared: Shared, cx: &mut App) {
+/// Counts a clock for as long as it goes, and pauses the pomodoro with the last.
+struct Clocked(Shared);
+
+impl Clocked {
+    fn new(shared: Shared) -> Self {
+        {
+            let mut timer = shared.borrow_mut();
+            timer.clocks += 1;
+            timer.revision.bump();
+        }
+        Self(shared)
+    }
+}
+
+impl Drop for Clocked {
+    fn drop(&mut self) {
+        let mut timer = self.0.borrow_mut();
+        timer.clocks -= 1;
+        if timer.clocks == 0 {
+            timer.pomodoro.pause();
+        }
+        timer.revision.bump();
+    }
+}
+
+/// Ends phases on time even when no panel is shown (with a notification), and
+/// bumps the revision whenever the displayed second changes.
+fn spawn_clock(shared: Shared, cx: &mut App) -> Task<()> {
+    let clocked = Clocked::new(shared);
     cx.spawn(async move |cx| {
         let mut shown_secs = None;
         loop {
             cx.background_executor()
                 .timer(Duration::from_millis(100))
                 .await;
-            let mut timer = shared.borrow_mut();
+            let mut timer = clocked.0.borrow_mut();
             let ended = timer.pomodoro.poll();
-            if ended && timer.pomodoro.config.chime {
-                chime();
-            }
+            let announcement =
+                (ended && timer.pomodoro.config.chime).then(|| timer.pomodoro.announcement());
             let secs = timer.pomodoro.remaining().as_secs_f64().ceil() as u64;
             if ended || shown_secs != Some(secs) {
                 shown_secs = Some(secs);
                 timer.revision.bump();
             }
+            drop(timer);
+            if let Some(announcement) = announcement {
+                cx.update(|cx| notify(announcement, cx));
+            }
         }
     })
-    .detach();
 }
 
 /// The timer's face: phase, round, the clock, and Start / Skip / Reset.
@@ -399,6 +448,17 @@ impl PomodoroView {
 
 impl Render for PomodoroView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.timer.borrow().clocks == 0 {
+            return div()
+                .track_focus(&self.focus)
+                .size_full()
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_size(px(13.))
+                .text_color(rgb(0x71717a))
+                .child("The pomodoro is off. Turn it on in Settings.");
+        }
         let (phase, round, clock, running) = {
             let timer = self.timer.borrow();
             let p = &timer.pomodoro;
@@ -557,13 +617,68 @@ impl Render for PomodoroSettings {
             .collect();
         let (timer, changed) = (self.timer.clone(), self.changed.clone());
         rows.push(setting_row(
-            "Chime when a phase ends",
-            None,
+            "Notify when a phase ends",
+            Some("With the phase that starts and the round."),
             toggle("pomodoro-chime".into(), config.chime, move |_, _, _| {
                 Self::change(&timer, &changed, |config| config.chime = !config.chime)
             }),
             false,
         ));
         div().flex().flex_col().children(rows)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn pomodoro() -> Pomodoro {
+        Pomodoro::new(Config::default())
+    }
+
+    #[test]
+    fn announces_the_phase_that_starts_and_the_round() {
+        let mut pomodoro = pomodoro();
+        pomodoro.advance();
+        let announcement = pomodoro.announcement();
+        assert_eq!(announcement.title.as_ref(), "Short break");
+        assert_eq!(announcement.body.as_ref(), "5 min · Round 1 of 4");
+        pomodoro.advance();
+        let announcement = pomodoro.announcement();
+        assert_eq!(announcement.title.as_ref(), "Focus");
+        assert_eq!(announcement.body.as_ref(), "25 min · Round 2 of 4");
+    }
+
+    #[test]
+    fn counts_rounds_from_1_again_after_a_long_break() {
+        let mut pomodoro = pomodoro();
+        for _ in 0..7 {
+            pomodoro.advance();
+        }
+        let announcement = pomodoro.announcement();
+        assert_eq!(announcement.title.as_ref(), "Long break");
+        assert_eq!(announcement.body.as_ref(), "15 min · Round 4 of 4");
+        pomodoro.advance();
+        assert_eq!(
+            pomodoro.announcement().body.as_ref(),
+            "25 min · Round 1 of 4"
+        );
+    }
+
+    #[test]
+    fn pauses_when_its_last_clock_stops() {
+        let shared: Shared = Rc::new(RefCell::new(Timer {
+            pomodoro: pomodoro(),
+            clocks: 0,
+            revision: Arc::default(),
+        }));
+        let first = Clocked::new(shared.clone());
+        shared.borrow_mut().pomodoro.toggle();
+        let second = Clocked::new(shared.clone());
+        drop(first);
+        assert!(shared.borrow().pomodoro.is_running());
+        drop(second);
+        assert!(!shared.borrow().pomodoro.is_running());
+        assert!(shared.borrow().pomodoro.remaining() > Duration::from_secs(24 * 60));
     }
 }
