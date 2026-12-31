@@ -157,6 +157,17 @@ pub fn toggle(
         .into_any_element()
 }
 
+/// A row whose switch is off and can't be turned on: shown, greyed out.
+pub fn disabled_toggle_row(name: &str) -> AnyElement {
+    let switch = toggle(format!("disabled-{name}"), false, |_, _, _| {});
+    div()
+        .flex()
+        .flex_col()
+        .opacity(0.5)
+        .child(setting_row(name, None, switch, false))
+        .into_any_element()
+}
+
 #[derive(Clone, Copy)]
 pub struct Steps {
     pub min: f32,

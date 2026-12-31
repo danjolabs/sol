@@ -13,8 +13,8 @@ use gpui_kit::{
 use sol_core::{
     Notification, Place, SampleNotification, Sound, WindowType, notify,
     ui::{
-        OnChange, Steps, button, disabled_segment, fixed_button, group, nested, segment, segments,
-        setting_row, stepper, theme, toggle,
+        OnChange, Steps, button, disabled_segment, disabled_toggle_row, fixed_button, group,
+        nested, segment, segments, setting_row, stepper, theme, toggle,
     },
 };
 
@@ -957,39 +957,39 @@ fn notification_rows(
         )
     });
     let mut rows = vec![setting_row("Shown by", None, segments(kinds), false)];
-    if settings.kind == NotificationType::Sol {
-        rows.push(nested(setting_row(
+    // Windows decides these for its own, and shows neither.
+    let sols = settings.kind == NotificationType::Sol;
+    for (name, id, on, changed) in [
+        (
             "Show over full screen",
-            None,
-            toggle(
-                format!("notifications-{key}-over-full-screen"),
-                settings.over_full_screen,
-                send(
-                    state,
-                    command(NotificationSettings {
-                        over_full_screen: !settings.over_full_screen,
-                        ..settings
-                    }),
-                ),
-            ),
-            false,
-        )));
-        rows.push(nested(setting_row(
+            "over-full-screen",
+            settings.over_full_screen,
+            NotificationSettings {
+                over_full_screen: !settings.over_full_screen,
+                ..settings
+            },
+        ),
+        (
             "Show during Do Not Disturb",
-            None,
-            toggle(
-                format!("notifications-{key}-during-do-not-disturb"),
-                settings.during_do_not_disturb,
-                send(
-                    state,
-                    command(NotificationSettings {
-                        during_do_not_disturb: !settings.during_do_not_disturb,
-                        ..settings
-                    }),
-                ),
-            ),
-            false,
-        )));
+            "during-do-not-disturb",
+            settings.during_do_not_disturb,
+            NotificationSettings {
+                during_do_not_disturb: !settings.during_do_not_disturb,
+                ..settings
+            },
+        ),
+    ] {
+        let row = if sols {
+            let switch = toggle(
+                format!("notifications-{key}-{id}"),
+                on,
+                send(state, command(changed)),
+            );
+            setting_row(name, None, switch, false)
+        } else {
+            disabled_toggle_row(name)
+        };
+        rows.push(nested(row));
     }
     rows
 }
