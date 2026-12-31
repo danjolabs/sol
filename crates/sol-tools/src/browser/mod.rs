@@ -115,12 +115,13 @@ pub fn tool(saved: Option<&Value>) -> Tool {
         page: None,
         start: None,
         while_on: None,
-        sample_notification: None,
+        notifies: None,
         save: None,
         state: Some(Box::new(
             move || json!({ "url": *saved_state.url.borrow() }),
         )),
         settings: Some(OwnSettings {
+            title: "Browsing",
             load: Box::new(move |values| {
                 let home = values
                     .get(HOME_KEY)

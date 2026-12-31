@@ -15,8 +15,8 @@ pub use place::{Place, WindowType};
 pub use revision::Revision;
 pub use sound::Sound;
 pub use tool::{
-    Entry, LoadSettings, OwnSettings, Page, PageFactory, SampleNotification, Save, Start, State,
-    Tool, ToolView, ViewFactory, WhileOn,
+    Entry, LoadSettings, Notifies, OwnSettings, Page, PageFactory, SampleNotification, Save, Start,
+    State, Tool, ToolView, ViewFactory, WhileOn,
 };
 
 /// `%APPDATA%\sol` (settings, the scratchpad, tool data), or a development

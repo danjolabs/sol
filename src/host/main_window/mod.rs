@@ -47,20 +47,24 @@ impl MainView {
         let own_settings = tools
             .iter()
             .filter_map(|tool| {
-                Some((
-                    tool.entry.id.to_string(),
-                    (tool.settings.as_ref()?.view)(window, cx),
-                ))
+                let settings = tool.settings.as_ref()?;
+                let view = (settings.view)(window, cx);
+                Some((tool.entry.id.to_string(), (settings.title, view)))
             })
             .collect();
-        let samples = tools
+        let notifiers = tools
             .iter()
             .filter_map(|tool| {
-                let sample = tool.sample_notification.clone()?;
-                Some((tool.entry.id.to_string(), sample))
+                let notifies = tool.notifies.as_ref()?;
+                let notifier = settings::Notifier {
+                    sample: notifies.sample.clone(),
+                    enabled: notifies.enabled.clone(),
+                    view: (notifies.view)(window, cx),
+                };
+                Some((tool.entry.id.to_string(), notifier))
             })
             .collect();
-        let settings = cx.new(|cx| SettingsView::new(state.clone(), own_settings, samples, cx));
+        let settings = cx.new(|cx| SettingsView::new(state.clone(), own_settings, notifiers, cx));
         pages.push(PageEntry {
             id: "settings",
             label: "Settings",

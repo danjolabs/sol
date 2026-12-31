@@ -96,6 +96,16 @@ pub fn setting_row(
         .into_any_element()
 }
 
+/// A row that depends on the one above it, set in under it.
+pub fn nested(row: AnyElement) -> AnyElement {
+    div()
+        .flex()
+        .flex_col()
+        .pl(px(20.))
+        .child(row)
+        .into_any_element()
+}
+
 pub fn toggle(
     id: String,
     on: bool,

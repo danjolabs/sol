@@ -13,8 +13,8 @@ use gpui_kit::{
 use sol_core::{
     Notification, Place, SampleNotification, Sound, WindowType, notify,
     ui::{
-        OnChange, Steps, button, disabled_segment, fixed_button, group, segment, setting_row,
-        stepper, theme, toggle,
+        OnChange, Steps, button, disabled_segment, fixed_button, group, nested, segment,
+        setting_row, stepper, theme, toggle,
     },
 };
 
@@ -26,6 +26,7 @@ use crate::host::{
 };
 use crate::platform::{startup::AtSignIn, win::Chord};
 
+const SECTION_WIDTH: f32 = 720.;
 /// The panels column, and the map in it (16:9).
 const PANELS_WIDTH: f32 = 470.;
 const MAP_HEIGHT: f32 = PANELS_WIDTH * 9. / 16.;
@@ -47,15 +48,47 @@ enum Section {
 /// The General page's parts, in the order they appear.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum GeneralPart {
-    Configuration,
+    Startup,
+    Privacy,
     Notifications,
     Panels,
+    About,
 }
 
 impl GeneralPart {
-    fn index(self) -> usize {
-        self as usize
+    const ALL: [Self; 5] = [
+        Self::Startup,
+        Self::Privacy,
+        Self::Notifications,
+        Self::Panels,
+        Self::About,
+    ];
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::Startup => "Startup",
+            Self::Privacy => "Privacy",
+            Self::Notifications => "Notifications",
+            Self::Panels => "Panels",
+            Self::About => "About",
+        }
     }
+
+    /// Where the page scrolls to for it, among the page's children: its title
+    /// comes first, and shows with the first part.
+    fn child_index(self) -> usize {
+        match self {
+            Self::Startup => 0,
+            part => part as usize + 1,
+        }
+    }
+}
+
+/// What Settings shows of a tool that sends notifications.
+pub struct Notifier {
+    pub sample: SampleNotification,
+    pub enabled: Rc<dyn Fn() -> bool>,
+    pub view: AnyView,
 }
 
 /// Whose hotkey a recorder sets.
@@ -77,10 +110,10 @@ pub struct SettingsView {
     recorder: FocusHandle,
     /// Ends a recording when the recorder loses focus.
     blur: Option<Subscription>,
-    /// The tools' own settings rows, by tool id.
-    own_settings: HashMap<String, AnyView>,
-    /// Makes a notification to try, by tool id, for the tools that send them.
-    samples: HashMap<String, SampleNotification>,
+    /// The tools' own settings rows under their title, by tool id.
+    own_settings: HashMap<String, (&'static str, AnyView)>,
+    /// By tool id, for the tools that send notifications.
+    notifiers: HashMap<String, Notifier>,
     /// The page's scroll position.
     scroll: ScrollHandle,
 }
@@ -88,8 +121,8 @@ pub struct SettingsView {
 impl SettingsView {
     pub fn new(
         state: Shared,
-        own_settings: HashMap<String, AnyView>,
-        samples: HashMap<String, SampleNotification>,
+        own_settings: HashMap<String, (&'static str, AnyView)>,
+        notifiers: HashMap<String, Notifier>,
         cx: &mut Context<Self>,
     ) -> Self {
         let revision = state.borrow().revision.clone();
@@ -112,14 +145,14 @@ impl SettingsView {
         .detach();
         Self {
             state,
-            section: Section::General(GeneralPart::Configuration),
+            section: Section::General(GeneralPart::Startup),
             panel: Place::Left,
             recording: None,
             held: Modifiers::default(),
             recorder: cx.focus_handle(),
             blur: None,
             own_settings,
-            samples,
+            notifiers,
             scroll: ScrollHandle::new(),
         }
     }
@@ -365,15 +398,18 @@ impl Render for SettingsView {
         if let Section::Tool(id) = &self.section
             && !tools.iter().any(|t| &t.id == id)
         {
-            self.section = Section::General(GeneralPart::Configuration);
+            self.section = Section::General(GeneralPart::Startup);
         }
         // General's parts are direct children of the scrolling page, so the
         // list can scroll to each by index.
         let parts = match self.section.clone() {
             Section::General(_) => vec![
-                self.configuration().into_any_element(),
+                heading("General", Some("Applies to all of Sol."), None).into_any_element(),
+                self.startup().into_any_element(),
+                self.privacy().into_any_element(),
                 self.notifications().into_any_element(),
                 self.panels(cx).into_any_element(),
+                self.about().into_any_element(),
             ],
             Section::Tool(id) => match tools.iter().find(|t| t.id == id) {
                 Some(tool) => vec![self.tool_section(tool, cx).into_any_element()],
@@ -396,7 +432,7 @@ impl Render for SettingsView {
                     .py(px(24.))
                     .flex()
                     .flex_col()
-                    .gap(px(40.))
+                    .gap(px(32.))
                     .children(parts),
             )
     }
@@ -426,7 +462,9 @@ impl SettingsView {
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.stop_recording(cx);
                     match &section {
-                        Section::General(part) => this.scroll.scroll_to_top_of_item(part.index()),
+                        Section::General(part) => {
+                            this.scroll.scroll_to_top_of_item(part.child_index())
+                        }
                         Section::Tool(_) => this.scroll.set_offset(Default::default()),
                     }
                     this.section = section.clone();
@@ -435,13 +473,13 @@ impl SettingsView {
                 .child(label)
         };
         let general = matches!(self.section, Section::General(_));
-        let part = |part: GeneralPart, label: &str, cx: &mut Context<Self>| {
+        let part = |part: GeneralPart, cx: &mut Context<Self>| {
             let section = Section::General(part);
             let on = self.section == section;
             item(
-                format!("general-{}", part.index()),
+                format!("general-{}", part.label()),
                 section,
-                label.into(),
+                part.label().into(),
                 true,
                 on,
                 cx,
@@ -463,7 +501,7 @@ impl SettingsView {
             .child(
                 item(
                     "general".into(),
-                    Section::General(GeneralPart::Configuration),
+                    Section::General(GeneralPart::Startup),
                     "General".into(),
                     false,
                     false,
@@ -471,9 +509,7 @@ impl SettingsView {
                 )
                 .when(general, |el| el.text_color(rgb(theme::FOREGROUND))),
             )
-            .child(part(GeneralPart::Configuration, "Configuration", cx))
-            .child(part(GeneralPart::Notifications, "Notifications", cx))
-            .child(part(GeneralPart::Panels, "Panels", cx))
+            .children(GeneralPart::ALL.map(|general| part(general, cx)))
             .child(
                 div()
                     .px(px(8.))
@@ -497,7 +533,7 @@ impl SettingsView {
             }))
     }
 
-    fn configuration(&self) -> impl IntoElement {
+    fn privacy(&self) -> impl IntoElement {
         let state = &self.state;
         let hidden = self.state.borrow().hide_from_capture;
         let capture = setting_row(
@@ -512,8 +548,17 @@ impl SettingsView {
             ),
             false,
         );
+        part(
+            GeneralPart::Privacy.label(),
+            None,
+            vec![group(None, None, vec![capture]).into_any_element()],
+        )
+    }
+
+    fn startup(&self) -> impl IntoElement {
+        let state = &self.state;
         let at_sign_in = self.state.borrow().at_sign_in;
-        let startup = setting_row(
+        let mut rows = vec![setting_row(
             "Start Sol when you sign in",
             Some("Sol starts with Windows, ready for its hotkeys."),
             toggle(
@@ -529,9 +574,9 @@ impl SettingsView {
                 ),
             ),
             false,
-        );
-        let minimized = at_sign_in.starts().then(|| {
-            setting_row(
+        )];
+        if at_sign_in.starts() {
+            rows.push(nested(setting_row(
                 "Start minimized",
                 Some("Signing in starts Sol in the tray, without this window."),
                 toggle(
@@ -547,9 +592,17 @@ impl SettingsView {
                     ),
                 ),
                 false,
-            )
-        });
-        let general = [Some(startup), minimized, Some(capture)];
+            )));
+        }
+        part(
+            GeneralPart::Startup.label(),
+            None,
+            vec![group(None, None, rows).into_any_element()],
+        )
+    }
+
+    fn about(&self) -> impl IntoElement {
+        let state = &self.state;
         let file = setting_row(
             "Settings file",
             Some(&settings_path().display().to_string()),
@@ -586,14 +639,12 @@ impl SettingsView {
             false,
         );
         let update = update_row(state);
-        section(
-            "Configuration",
-            "Applies to all of Sol.",
+        part(
+            GeneralPart::About.label(),
             None,
             vec![
-                group(None, None, general.into_iter().flatten().collect()).into_any_element(),
-                group(None, None, vec![file, restart, quit]).into_any_element(),
                 group(None, None, vec![version, update]).into_any_element(),
+                group(None, None, vec![file, restart, quit]).into_any_element(),
             ],
         )
     }
@@ -608,10 +659,9 @@ impl SettingsView {
             sound: Some(Sound::Ping),
         };
         rows.push(try_notification_row("sol", Rc::new(sample)));
-        section(
-            "Notifications",
-            "How Sol's tools reach you, unless a tool has settings of its own for it.",
-            None,
+        part(
+            GeneralPart::Notifications.label(),
+            Some("How Sol's tools reach you, unless a tool has settings of its own for it."),
             vec![group(None, None, rows).into_any_element()],
         )
     }
@@ -619,11 +669,12 @@ impl SettingsView {
     fn panels(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let panels = self.state.borrow().panels.clone();
         let panel = &panels[self.panel.index()];
-        section(
-            "Panels",
-            "Docked to the screen edges, for popup tools. Pick a panel on the map or in the list; \
-             drag a panel's inner edge to resize it.",
-            None,
+        part(
+            GeneralPart::Panels.label(),
+            Some(
+                "Docked to the screen edges, for popup tools. Pick a panel on the map or in the \
+                 list; drag a panel's inner edge to resize it.",
+            ),
             vec![
                 self.panel_map(&panels, cx).into_any_element(),
                 panel_editor(&self.state, panel, self.panel_hotkey_row(panel, cx))
@@ -634,45 +685,46 @@ impl SettingsView {
         .w(px(PANELS_WIDTH))
     }
 
+    /// A tool's page: its switch, and while it is on, its own settings, then
+    /// Sol's for it.
     fn tool_section(&self, tool: &ToolInfo, cx: &mut Context<Self>) -> impl IntoElement {
         let id = &tool.id;
-        section(
-            &tool.name,
-            if tool.has_view {
-                "Off takes it out of its panel or hides its window."
-            } else {
-                "Works in the background, without a panel or window. Off stops it."
-            },
-            Some(toggle(
-                format!("tool-{id}"),
-                tool.enabled,
-                send(&self.state, Command::SetTool(id.clone(), !tool.enabled)),
-            )),
-            [
-                (tool.window_type_setting != tool.window_type)
-                    .then(|| restart_banner(&self.state, tool)),
-                tool.has_view.then(|| {
-                    group(
-                        Some("In Sol"),
-                        None,
-                        tool_rows(&self.state, tool, self.tool_hotkey_row(tool, cx)),
-                    )
-                    .into_any_element()
-                }),
-                self.samples.get(id).map(|sample| {
-                    let rows = tool_notification_rows(&self.state, tool, sample.clone());
-                    group(Some("Notifications"), None, rows).into_any_element()
-                }),
-                self.own_settings.get(id).map(|view| {
-                    let title = format!("{}'s own", tool.name);
-                    group(Some(&title), None, vec![view.clone().into_any_element()])
-                        .into_any_element()
-                }),
-            ]
-            .into_iter()
-            .flatten()
-            .collect(),
+        let description = match (tool.enabled, tool.has_view) {
+            (true, true) => "Off takes it out of its panel or hides its window.",
+            (true, false) => "Works in the background, without a panel or window. Off stops it.",
+            (false, _) => "Off. Turn it on to use it and see its settings.",
+        };
+        let switch = toggle(
+            format!("tool-{id}"),
+            tool.enabled,
+            send(&self.state, Command::SetTool(id.clone(), !tool.enabled)),
+        );
+        let page = div()
+            .max_w(px(SECTION_WIDTH))
+            .flex()
+            .flex_col()
+            .gap(px(20.))
+            .child(heading(&tool.name, Some(description), Some(switch)));
+        if !tool.enabled {
+            return page;
+        }
+        page.children(
+            (tool.window_type_setting != tool.window_type)
+                .then(|| restart_banner(&self.state, tool)),
         )
+        .children(
+            self.own_settings.get(id).map(|(title, view)| {
+                group(Some(title), None, vec![view.clone().into_any_element()])
+            }),
+        )
+        .children(self.notifiers.get(id).map(|notifier| {
+            let rows = tool_notification_rows(&self.state, tool, notifier);
+            group(Some("Notifications"), None, rows)
+        }))
+        .children(tool.has_view.then(|| {
+            let rows = tool_rows(&self.state, tool, self.tool_hotkey_row(tool, cx));
+            group(Some("Panel"), None, rows)
+        }))
     }
 
     /// The screen, with each panel's size and each margin in the gap it makes.
@@ -899,13 +951,13 @@ fn tool_rows(state: &Shared, t: &ToolInfo, hotkey_row: AnyElement) -> Vec<AnyEle
     ]
 }
 
-/// A tool's choice between Sol's notification settings and its own, then its
-/// own if it has them.
-fn tool_notification_rows(
-    state: &Shared,
-    t: &ToolInfo,
-    sample: SampleNotification,
-) -> Vec<AnyElement> {
+/// A tool's own rows about its notifications; then, if it sends any, the choice
+/// between Sol's settings for how they show and its own.
+fn tool_notification_rows(state: &Shared, t: &ToolInfo, notifier: &Notifier) -> Vec<AnyElement> {
+    let mut rows = vec![notifier.view.clone().into_any_element()];
+    if !(notifier.enabled)() {
+        return rows;
+    }
     let id = &t.id;
     let sols = state.borrow().notifications;
     let choices = [
@@ -920,8 +972,8 @@ fn tool_notification_rows(
             send(state, Command::SetToolNotifications(id.clone(), settings)),
         )
     });
-    let mut rows = vec![setting_row(
-        "Settings",
+    rows.push(setting_row(
+        "How they show",
         Some(if t.notifications.is_some() {
             "For this tool only."
         } else {
@@ -934,13 +986,14 @@ fn tool_notification_rows(
             .children(choices)
             .into_any_element(),
         false,
-    )];
+    ));
     if let Some(settings) = t.notifications {
-        rows.extend(notification_rows(state, id, settings, |settings| {
+        let custom = notification_rows(state, id, settings, |settings| {
             Command::SetToolNotifications(id.clone(), Some(settings))
-        }));
+        });
+        rows.extend(custom.into_iter().map(nested));
     }
-    rows.push(try_notification_row(id, sample));
+    rows.push(try_notification_row(id, notifier.sample.clone()));
     rows
 }
 
@@ -982,7 +1035,7 @@ fn notification_rows(
         false,
     )];
     if settings.kind == NotificationType::Sol {
-        rows.push(setting_row(
+        rows.push(nested(setting_row(
             "Show over full screen",
             Some("Off: skipped, sound included, while an app, a game or a presentation is full screen."),
             toggle(
@@ -997,8 +1050,8 @@ fn notification_rows(
                 ),
             ),
             false,
-        ));
-        rows.push(setting_row(
+        )));
+        rows.push(nested(setting_row(
             "Show during Do Not Disturb",
             Some("Off: skipped, sound included. Windows can turn Do Not Disturb on by itself for full-screen apps."),
             toggle(
@@ -1013,7 +1066,7 @@ fn notification_rows(
                 ),
             ),
             false,
-        ));
+        )));
     }
     rows
 }
@@ -1236,44 +1289,46 @@ fn panel_editor(state: &Shared, p: &Panel, hotkey_row: AnyElement) -> impl IntoE
     group(None, None, rows)
 }
 
-/// A section's heading and one-line description, with `control` beside them,
-/// then its parts.
-fn section(
-    title: &str,
-    description: &str,
-    control: Option<AnyElement>,
-    parts: Vec<AnyElement>,
-) -> gpui_kit::Div {
+/// A page's title and one-line description, with `control` beside them.
+fn heading(title: &str, description: Option<&str>, control: Option<AnyElement>) -> gpui_kit::Div {
+    titled(20., title, description)
+        .max_w(px(SECTION_WIDTH))
+        .children(control)
+}
+
+/// A part of the General page: a title smaller than the page's, then its groups.
+fn part(title: &str, description: Option<&str>, groups: Vec<AnyElement>) -> gpui_kit::Div {
     div()
-        .max_w(px(720.))
+        .max_w(px(SECTION_WIDTH))
         .flex()
         .flex_col()
+        .gap(px(12.))
+        .child(titled(15., title, description))
+        .children(groups)
+}
+
+fn titled(size: f32, title: &str, description: Option<&str>) -> gpui_kit::Div {
+    div()
+        .flex()
+        .items_start()
+        .justify_between()
         .gap(px(16.))
         .child(
             div()
                 .flex()
-                .items_start()
-                .justify_between()
-                .gap(px(16.))
+                .flex_col()
+                .gap(px(4.))
                 .child(
                     div()
-                        .flex()
-                        .flex_col()
-                        .gap(px(4.))
-                        .child(
-                            div()
-                                .text_size(px(20.))
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .child(SharedString::from(title.to_string())),
-                        )
-                        .child(
-                            div()
-                                .text_size(px(13.))
-                                .text_color(rgb(theme::MUTED))
-                                .child(SharedString::from(description.to_string())),
-                        ),
+                        .text_size(px(size))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(SharedString::from(title.to_string())),
                 )
-                .children(control),
+                .children(description.map(|description| {
+                    div()
+                        .text_size(px(13.))
+                        .text_color(rgb(theme::MUTED))
+                        .child(SharedString::from(description.to_string()))
+                })),
         )
-        .children(parts)
 }

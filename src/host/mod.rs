@@ -2143,6 +2143,8 @@ fn spawn_settings_loops(host: Rc<Host>, cx: &mut App) {
                 s.own_settings
                     .insert(tool.entry.id.to_string(), (settings.values)());
                 s.save_settings();
+                // Settings hides rows of Sol's that depend on the tool's own.
+                s.revision.bump();
             }
         })
         .detach();

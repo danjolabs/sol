@@ -16,9 +16,9 @@ use gpui_kit::{
 
 use serde_json::{Map, Value, json};
 use sol_core::{
-    Entry, Notification, OwnSettings, Page, Place, Revision, Sound, Tool, ToolView, WindowType,
-    notify,
-    ui::{Steps, button, setting_row, stepper, toggle},
+    Entry, Notification, Notifies, OwnSettings, Page, PageFactory, Place, Revision, Sound, Tool,
+    ToolView, WindowType, notify,
+    ui::{Steps, button, nested, setting_row, stepper, toggle},
 };
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -357,10 +357,17 @@ pub fn tool() -> Tool {
     }));
     let view_timer = timer.clone();
     let page_timer = timer.clone();
-    let sample_timer = timer.clone();
+    let (sample_timer, enabled_timer) = (timer.clone(), timer.clone());
     let changed: Arc<Revision> = Arc::default();
     let (load_timer, values_timer, settings_timer, settings_changed) =
         (timer.clone(), timer.clone(), timer.clone(), changed.clone());
+    let view = |part| -> PageFactory {
+        let (timer, changed) = (settings_timer.clone(), settings_changed.clone());
+        Box::new(move |_, cx| {
+            cx.new(|cx| PomodoroSettings::new(part, timer.clone(), changed.clone(), cx))
+                .into()
+        })
+    };
     Tool {
         entry: Entry {
             id: ID,
@@ -384,12 +391,15 @@ pub fn tool() -> Tool {
         }),
         start: None,
         while_on: Some(Box::new(move |cx| spawn_clock(timer.clone(), cx))),
-        sample_notification: Some(Rc::new(move || {
-            sample_timer.borrow().pomodoro.announcement()
-        })),
+        notifies: Some(Notifies {
+            sample: Rc::new(move || sample_timer.borrow().pomodoro.announcement()),
+            enabled: Rc::new(move || enabled_timer.borrow().pomodoro.config.chime),
+            view: view(Part::Notifications),
+        }),
         save: None,
         state: None,
         settings: Some(OwnSettings {
+            title: "Timer",
             load: Box::new(move |values| {
                 let mut timer = load_timer.borrow_mut();
                 let mut config = timer.pomodoro.config.clone();
@@ -399,12 +409,7 @@ pub fn tool() -> Tool {
             values: Box::new(move || values_timer.borrow().pomodoro.config.values()),
             schema: Config::schema(),
             changed,
-            view: Box::new(move |_, cx| {
-                cx.new(|cx| {
-                    PomodoroSettings::new(settings_timer.clone(), settings_changed.clone(), cx)
-                })
-                .into()
-            }),
+            view: view(Part::Timer),
         }),
     }
 }
@@ -607,15 +612,23 @@ impl ToolView for PomodoroHandle {
     }
 }
 
-/// The pomodoro's own rows in Settings: durations, rounds, the notification
-/// and its sounds.
-pub struct PomodoroSettings {
+#[derive(Clone, Copy)]
+enum Part {
+    /// The durations and rounds.
+    Timer,
+    /// Whether a phase's end notifies, and the sounds.
+    Notifications,
+}
+
+/// A part of the pomodoro's own rows in Settings.
+struct PomodoroSettings {
+    part: Part,
     timer: Shared,
     changed: Arc<Revision>,
 }
 
 impl PomodoroSettings {
-    fn new(timer: Shared, changed: Arc<Revision>, cx: &mut Context<Self>) -> Self {
+    fn new(part: Part, timer: Shared, changed: Arc<Revision>, cx: &mut Context<Self>) -> Self {
         let revision = timer.borrow().revision.clone();
         cx.spawn(async move |this, cx| {
             let mut seen = revision.get();
@@ -627,7 +640,11 @@ impl PomodoroSettings {
             }
         })
         .detach();
-        Self { timer, changed }
+        Self {
+            part,
+            timer,
+            changed,
+        }
     }
 
     /// Changes the timer's settings, redraws its views and has them saved.
@@ -641,10 +658,10 @@ impl PomodoroSettings {
     }
 }
 
-impl Render for PomodoroSettings {
-    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+impl PomodoroSettings {
+    fn timer_rows(&self) -> Vec<gpui_kit::AnyElement> {
         let config = self.timer.borrow().pomodoro.config.clone();
-        let mut rows: Vec<_> = NUMBERS
+        NUMBERS
             .iter()
             .map(|&number| {
                 let (timer, changed) = (self.timer.clone(), self.changed.clone());
@@ -666,16 +683,20 @@ impl Render for PomodoroSettings {
                 );
                 setting_row(number.name, None, control, false)
             })
-            .collect();
+            .collect()
+    }
+
+    fn notification_rows(&self) -> Vec<gpui_kit::AnyElement> {
+        let config = self.timer.borrow().pomodoro.config.clone();
         let (timer, changed) = (self.timer.clone(), self.changed.clone());
-        rows.push(setting_row(
+        let mut rows = vec![setting_row(
             "Notify when a phase ends",
             Some("With the phase that starts and the round."),
             toggle("pomodoro-chime".into(), config.chime, move |_, _, _| {
                 Self::change(&timer, &changed, |config| config.chime = !config.chime)
             }),
             false,
-        ));
+        )];
         if config.chime {
             for (index, (_, sound, key, name)) in PHASES.into_iter().enumerate() {
                 let (timer, changed) = (self.timer.clone(), self.changed.clone());
@@ -699,10 +720,20 @@ impl Render for PomodoroSettings {
                             })
                         },
                     ));
-                rows.push(setting_row(name, None, control.into_any_element(), false));
+                let row = setting_row(name, None, control.into_any_element(), false);
+                rows.push(nested(row));
             }
         }
-        div().flex().flex_col().children(rows)
+        rows
+    }
+}
+
+impl Render for PomodoroSettings {
+    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+        div().flex().flex_col().children(match self.part {
+            Part::Timer => self.timer_rows(),
+            Part::Notifications => self.notification_rows(),
+        })
     }
 }
 

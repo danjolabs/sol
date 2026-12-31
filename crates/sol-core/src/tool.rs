@@ -42,6 +42,16 @@ pub type WhileOn = Box<dyn Fn(&mut App) -> Task<()>>;
 /// Makes a notification like the ones a tool sends, to try its settings.
 pub type SampleNotification = Rc<dyn Fn() -> Notification>;
 
+/// What Settings needs from a tool that sends notifications.
+pub struct Notifies {
+    pub sample: SampleNotification,
+    /// Whether the tool's own settings let it send any. Settings hides how they
+    /// show if not.
+    pub enabled: Rc<dyn Fn() -> bool>,
+    /// The tool's own rows about them, above how they show.
+    pub view: PageFactory,
+}
+
 /// Writes a tool's data to disk if it changed.
 pub type Save = Box<dyn Fn() -> anyhow::Result<()>>;
 
@@ -51,6 +61,8 @@ pub type LoadSettings = Box<dyn Fn(&Map<String, Value>)>;
 /// A tool's own settings, kept in `settings.json` under its id beside Sol's
 /// keys for it.
 pub struct OwnSettings {
+    /// Heads its rows in Settings.
+    pub title: &'static str,
     /// Takes what `settings.json` holds, once, as Sol starts.
     pub load: LoadSettings,
     /// What to write.
@@ -59,7 +71,7 @@ pub struct OwnSettings {
     pub schema: Value,
     /// Bumped when a value changes, so Sol writes the file.
     pub changed: Arc<Revision>,
-    /// Its rows in Settings, under Sol's.
+    /// Its rows in Settings, above Sol's.
     pub view: PageFactory,
 }
 
@@ -93,8 +105,8 @@ pub struct Tool {
     /// Runs while the tool is on: started when it is turned on, or as Sol starts
     /// with it on, and dropped when it is turned off.
     pub while_on: Option<WhileOn>,
-    /// For a tool that sends notifications: Settings then offers how they show.
-    pub sample_notification: Option<SampleNotification>,
+    /// For a tool that sends notifications.
+    pub notifies: Option<Notifies>,
     /// Writes the tool's data to disk if it changed.
     pub save: Option<Save>,
     /// Its part of `state.json`, handed back to it at the next start.

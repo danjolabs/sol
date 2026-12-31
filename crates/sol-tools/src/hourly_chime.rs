@@ -10,8 +10,9 @@ use gpui_kit::{
 use jiff::{Timestamp, ZonedDateTime};
 use serde_json::{Map, Value, json};
 use sol_core::{
-    Entry, Notification, OwnSettings, Place, Revision, Sound, Tool, WindowType, notify,
-    ui::{Steps, button, dropdown, segment, setting_row, stepper, toggle},
+    Entry, Notification, Notifies, OwnSettings, PageFactory, Place, Revision, Sound, Tool,
+    WindowType, notify,
+    ui::{Steps, button, dropdown, nested, segment, setting_row, stepper, toggle},
 };
 
 const ID: &str = "hourly-chime";
@@ -170,6 +171,18 @@ pub fn tool() -> Tool {
         schedule.clone(),
         changed.clone(),
     );
+    let view = |part| -> PageFactory {
+        let (schedule, changed) = (schedule.clone(), view_changed.clone());
+        Box::new(move |_, cx| {
+            let (schedule, changed) = (schedule.clone(), changed.clone());
+            cx.new(|_| ChimeSettings {
+                part,
+                schedule,
+                changed,
+            })
+            .into()
+        })
+    };
     Tool {
         entry: Entry {
             id: ID,
@@ -182,23 +195,25 @@ pub fn tool() -> Tool {
         page: None,
         start: None,
         while_on: Some(Box::new(move |cx| spawn_clock(clock_schedule.clone(), cx))),
-        sample_notification: Some(Rc::new(move || {
-            announcement(
-                &ZonedDateTime::now(),
-                sample_schedule.borrow().played_sound(),
-            )
-        })),
+        notifies: Some(Notifies {
+            sample: Rc::new(move || {
+                announcement(
+                    &ZonedDateTime::now(),
+                    sample_schedule.borrow().played_sound(),
+                )
+            }),
+            enabled: Rc::new(|| true),
+            view: view(Part::Sound),
+        }),
         save: None,
         state: None,
         settings: Some(OwnSettings {
+            title: "Schedule",
             load: Box::new(move |values| load_schedule.borrow_mut().load(values)),
             values: Box::new(move || values_schedule.borrow().values()),
             schema: Schedule::schema(),
             changed,
-            view: Box::new(move |_, cx| {
-                let (schedule, changed) = (schedule.clone(), view_changed.clone());
-                cx.new(|_| ChimeSettings { schedule, changed }).into()
-            }),
+            view: view(Part::Schedule),
         }),
     }
 }
@@ -259,8 +274,15 @@ fn time_label(now: &ZonedDateTime) -> String {
     now.strftime("%-I:%M %p").to_string()
 }
 
-/// The chime's own rows in Settings.
+#[derive(Clone, Copy)]
+enum Part {
+    Schedule,
+    Sound,
+}
+
+/// A part of the chime's own rows in Settings.
 struct ChimeSettings {
+    part: Part,
     schedule: Shared,
     changed: Arc<Revision>,
 }
@@ -300,8 +322,8 @@ impl ChimeSettings {
     }
 }
 
-impl Render for ChimeSettings {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+impl ChimeSettings {
+    fn schedule_rows(&self, cx: &mut Context<Self>) -> Vec<gpui_kit::AnyElement> {
         let schedule = self.schedule.borrow().clone();
         let default = Schedule::default();
         let days = div()
@@ -332,17 +354,7 @@ impl Render for ChimeSettings {
             Schedule::set_until,
             cx,
         );
-        let sound = toggle(
-            format!("{ID}-{SOUND_ENABLED_KEY}"),
-            schedule.sound_enabled,
-            cx.listener(|this, _, _, cx| {
-                this.change(
-                    |schedule| schedule.sound_enabled = !schedule.sound_enabled,
-                    cx,
-                )
-            }),
-        );
-        let mut rows = vec![
+        vec![
             setting_row("Days", None, days.into_any_element(), false),
             setting_row(
                 "From",
@@ -356,8 +368,22 @@ impl Render for ChimeSettings {
                 until,
                 false,
             ),
-            setting_row("Sound", None, sound, false),
-        ];
+        ]
+    }
+
+    fn sound_rows(&self, cx: &mut Context<Self>) -> Vec<gpui_kit::AnyElement> {
+        let schedule = self.schedule.borrow().clone();
+        let sound = toggle(
+            format!("{ID}-{SOUND_ENABLED_KEY}"),
+            schedule.sound_enabled,
+            cx.listener(|this, _, _, cx| {
+                this.change(
+                    |schedule| schedule.sound_enabled = !schedule.sound_enabled,
+                    cx,
+                )
+            }),
+        );
+        let mut rows = vec![setting_row("Sound", None, sound, false)];
         if schedule.sound_enabled {
             let view = cx.entity();
             let picked = schedule.sound;
@@ -381,9 +407,23 @@ impl Render for ChimeSettings {
                         })
                     },
                 ));
-            rows.push(setting_row("Chime", None, choice.into_any_element(), false));
+            rows.push(nested(setting_row(
+                "Chime",
+                None,
+                choice.into_any_element(),
+                false,
+            )));
         }
-        div().flex().flex_col().children(rows)
+        rows
+    }
+}
+
+impl Render for ChimeSettings {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        div().flex().flex_col().children(match self.part {
+            Part::Schedule => self.schedule_rows(cx),
+            Part::Sound => self.sound_rows(cx),
+        })
     }
 }
 
