@@ -12,7 +12,10 @@ use serde_json::{Map, Value, json};
 use sol_core::{
     Entry, Notification, Notifies, OwnSettings, PageFactory, Place, Revision, Sound, Tool,
     WindowType, notify,
-    ui::{Steps, button, dropdown, nested, segment, setting_row, stepper, toggle},
+    ui::{
+        Steps, button, dropdown, nested, rows_with_lines, segment, segments, setting_row, stepper,
+        toggle,
+    },
 };
 
 const ID: &str = "hourly-chime";
@@ -326,20 +329,16 @@ impl ChimeSettings {
     fn schedule_rows(&self, cx: &mut Context<Self>) -> Vec<gpui_kit::AnyElement> {
         let schedule = self.schedule.borrow().clone();
         let default = Schedule::default();
-        let days = div()
-            .flex()
-            .flex_none()
-            .gap(px(4.))
-            .children(DAYS.iter().enumerate().map(|(index, (key, label))| {
-                segment(
-                    format!("{ID}-{key}"),
-                    label,
-                    schedule.days[index],
-                    cx.listener(move |this, _, _, cx| {
-                        this.change(|schedule| schedule.days[index] = !schedule.days[index], cx)
-                    }),
-                )
-            }));
+        let days = segments(DAYS.iter().enumerate().map(|(index, (key, label))| {
+            segment(
+                format!("{ID}-{key}"),
+                label,
+                schedule.days[index],
+                cx.listener(move |this, _, _, cx| {
+                    this.change(|schedule| schedule.days[index] = !schedule.days[index], cx)
+                }),
+            )
+        }));
         let from = self.hour(
             FROM_KEY,
             schedule.from,
@@ -355,7 +354,7 @@ impl ChimeSettings {
             cx,
         );
         vec![
-            setting_row("Days", None, days.into_any_element(), false),
+            setting_row("Days", None, days, false),
             setting_row("First hour", None, from, false),
             setting_row("Last hour", None, until, false),
         ]
@@ -380,7 +379,7 @@ impl ChimeSettings {
             let choice = div()
                 .flex()
                 .flex_none()
-                .gap(px(4.))
+                .gap(px(8.))
                 .child(button(
                     format!("{ID}-{SOUND_KEY}-play"),
                     "Play",
@@ -410,7 +409,7 @@ impl ChimeSettings {
 
 impl Render for ChimeSettings {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        div().flex().flex_col().children(match self.part {
+        rows_with_lines(match self.part {
             Part::Schedule => self.schedule_rows(cx),
             Part::Sound => self.sound_rows(cx),
         })

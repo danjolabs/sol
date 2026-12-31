@@ -1,6 +1,6 @@
 //! Controls shared by Sol's Settings page, the tools' own settings and the
-//! action bars: rows, groups, switches, steppers, sliders, segments and
-//! buttons; and `theme.rs`, Sol's colours.
+//! action bars: rows, groups, switches, steppers, sliders, segments, dropdowns
+//! and buttons; and `theme.rs`, Sol's colours.
 
 pub mod theme;
 
@@ -14,10 +14,15 @@ use gpui_kit::{
     base::{Button, Popover},
     canvas, div,
     prelude::FluentBuilder as _,
-    px, rgb, rgba,
+    px, relative, rgb, rgba,
 };
 
 const DROPDOWN_WIDTH: f32 = 132.;
+/// Every control in a row is this high, so that they line up.
+const CONTROL_HEIGHT: f32 = 28.;
+/// Fits a row with a control, so that rows are equally high.
+const ROW_HEIGHT: f32 = 48.;
+const ICONS: &str = "Segoe Fluent Icons";
 
 /// Rows in a rounded box, under an optional title and hint.
 pub fn group(
@@ -48,13 +53,28 @@ pub fn group(
         })
         .child(
             div()
-                .flex()
-                .flex_col()
                 .rounded(px(8.))
                 .border_1()
                 .border_color(rgb(theme::BORDER))
-                .children(rows),
+                .child(rows_with_lines(rows)),
         )
+}
+
+/// Rows with a line between each two. A tool's view that is one row of a group
+/// holds its own rows this way.
+pub fn rows_with_lines(rows: Vec<AnyElement>) -> gpui_kit::Div {
+    div()
+        .flex()
+        .flex_col()
+        .children(rows.into_iter().enumerate().map(|(index, row)| {
+            div()
+                .flex()
+                .flex_col()
+                .when(index > 0, |el| {
+                    el.border_t_1().border_color(rgb(theme::BORDER))
+                })
+                .child(row)
+        }))
 }
 
 pub fn setting_row(
@@ -64,14 +84,13 @@ pub fn setting_row(
     warn: bool,
 ) -> AnyElement {
     div()
+        .min_h(px(ROW_HEIGHT))
         .px(px(12.))
-        .py(px(10.))
+        .py(px(8.))
         .flex()
         .gap(px(12.))
         .justify_between()
         .items_center()
-        .border_b_1()
-        .border_color(rgb(theme::BORDER))
         .child(
             div()
                 .flex_1()
@@ -154,19 +173,19 @@ pub type OnChange = Rc<dyn Fn(f32, &mut App)>;
 /// value, so nothing moves; a part that would do nothing is greyed out. The
 /// range and the default show only on hover. `on_change` gets the new value.
 pub fn stepper(id: String, value: f32, steps: Steps, on_change: OnChange) -> AnyElement {
-    let button = |key: &str, glyph: &'static str, icon: bool, to: f32, enabled: bool| {
+    let button = |key: &str, glyph: &'static str, to: f32, enabled: bool| {
         let to = to.clamp(steps.min, steps.max);
         div()
             .id(SharedString::from(format!("{id}-{key}")))
-            .w(px(26.))
-            .h(px(26.))
+            .size(px(CONTROL_HEIGHT))
             .flex()
             .flex_none()
             .items_center()
             .justify_center()
             .rounded(px(6.))
-            .text_size(px(if icon { 12. } else { 14. }))
-            .when(icon, |el| el.font_family("Segoe Fluent Icons"))
+            .font_family(ICONS)
+            .text_size(px(12.))
+            .line_height(relative(1.))
             .map(|el| {
                 if enabled {
                     el.bg(rgb(theme::CHROME))
@@ -201,8 +220,8 @@ pub fn stepper(id: String, value: f32, steps: Steps, on_change: OnChange) -> Any
                 .tooltip(tip(range))
                 .child(button(
                     "minus",
-                    "−",
-                    false,
+                    // Remove.
+                    "\u{E738}",
                     value - steps.step,
                     value > steps.min,
                 ))
@@ -215,16 +234,15 @@ pub fn stepper(id: String, value: f32, steps: Steps, on_change: OnChange) -> Any
                 )
                 .child(button(
                     "plus",
-                    "+",
-                    false,
+                    // Add.
+                    "\u{E710}",
                     value + steps.step,
                     value < steps.max,
                 )),
         )
         .child(
-            // Segoe Fluent Icons: Undo.
-            button("reset", "\u{E7A7}", true, steps.reset, value != steps.reset)
-                .tooltip(tip(reset)),
+            // Undo.
+            button("reset", "\u{E7A7}", steps.reset, value != steps.reset).tooltip(tip(reset)),
         )
         .into_any_element()
 }
@@ -347,28 +365,53 @@ impl Render for Tip {
     }
 }
 
+/// Choices side by side in one box, made with [`segment`]: a box sets them
+/// apart from buttons, which do something.
+pub fn segments(choices: impl IntoIterator<Item = AnyElement>) -> AnyElement {
+    div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap(px(2.))
+        .h(px(CONTROL_HEIGHT))
+        .p(px(2.))
+        .rounded(px(6.))
+        .border_1()
+        .border_color(rgb(theme::BORDER))
+        .bg(rgb(theme::CHROME))
+        .children(choices)
+        .into_any_element()
+}
+
+fn segment_box(id: String, caption: &'static str) -> gpui_kit::Stateful<gpui_kit::Div> {
+    div()
+        .id(SharedString::from(id))
+        .h_full()
+        .px(px(10.))
+        .flex()
+        .items_center()
+        .rounded(px(4.))
+        .text_size(px(12.))
+        .child(caption)
+}
+
 pub fn segment(
     id: String,
     caption: &'static str,
     on: bool,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> AnyElement {
-    div()
-        .id(SharedString::from(id))
-        .h(px(26.))
-        .px(px(10.))
-        .flex()
-        .items_center()
-        .rounded(px(6.))
-        .text_size(px(12.))
-        .bg(rgb(if on { theme::SOLID } else { theme::CHROME }))
-        .text_color(rgb(if on {
-            theme::SOLID_FOREGROUND
-        } else {
-            theme::FOREGROUND
-        }))
+    segment_box(id, caption)
+        .map(|el| {
+            if on {
+                el.bg(rgb(theme::SOLID))
+                    .text_color(rgb(theme::SOLID_FOREGROUND))
+            } else {
+                el.text_color(rgb(theme::FOREGROUND))
+                    .hover(|style| style.bg(rgb(theme::BORDER)))
+            }
+        })
         .on_click(on_click)
-        .child(caption)
         .into_any_element()
 }
 
@@ -385,7 +428,7 @@ pub fn dropdown<T: Copy + PartialEq + 'static>(
         .map_or("", |(_, label)| label);
     let trigger = Button::new(SharedString::from(format!("{id}-button")))
         .w(px(DROPDOWN_WIDTH))
-        .h(px(28.))
+        .h(px(CONTROL_HEIGHT))
         .px(px(10.))
         .flex()
         .items_center()
@@ -397,7 +440,15 @@ pub fn dropdown<T: Copy + PartialEq + 'static>(
         .text_size(px(12.))
         .text_color(rgb(theme::FOREGROUND))
         .child(caption)
-        .child(div().text_color(rgb(theme::DIM)).child("▾"));
+        .child(
+            div()
+                .font_family(ICONS)
+                .text_size(px(10.))
+                .line_height(relative(1.))
+                .text_color(rgb(theme::DIM))
+                // ChevronDown.
+                .child("\u{E70D}"),
+        );
     let on_pick = Rc::new(on_pick);
     let item_id = id.to_string();
     Popover::new(SharedString::from(id.to_string()))
@@ -441,18 +492,9 @@ pub fn dropdown<T: Copy + PartialEq + 'static>(
 
 /// A place the tool doesn't allow: shown, greyed out, not clickable.
 pub fn disabled_segment(id: String, caption: &'static str) -> AnyElement {
-    div()
-        .id(SharedString::from(id))
-        .h(px(26.))
-        .px(px(10.))
-        .flex()
-        .items_center()
-        .rounded(px(6.))
-        .text_size(px(12.))
-        .bg(rgb(theme::CHROME))
+    segment_box(id, caption)
         .text_color(rgb(theme::DIM))
         .opacity(0.5)
-        .child(caption)
         .into_any_element()
 }
 
@@ -465,7 +507,7 @@ pub fn fixed_button(
     div()
         .id(SharedString::from(id))
         .w(px(64.))
-        .h(px(28.))
+        .h(px(CONTROL_HEIGHT))
         .flex()
         .flex_none()
         .items_center()
@@ -496,7 +538,7 @@ pub fn button(
     div()
         .id(id.into())
         .flex_none()
-        .h(px(28.))
+        .h(px(CONTROL_HEIGHT))
         .px(px(14.))
         .flex()
         .items_center()

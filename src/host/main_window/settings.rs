@@ -13,7 +13,7 @@ use gpui_kit::{
 use sol_core::{
     Notification, Place, SampleNotification, Sound, WindowType, notify,
     ui::{
-        OnChange, Steps, button, disabled_segment, fixed_button, group, nested, segment,
+        OnChange, Steps, button, disabled_segment, fixed_button, group, nested, segment, segments,
         setting_row, stepper, theme, toggle,
     },
 };
@@ -867,19 +867,15 @@ impl SettingsView {
 /// A tool's settings that belong to Sol: how and where it shows, and its hotkey.
 fn tool_rows(state: &Shared, t: &ToolInfo, hotkey_row: AnyElement) -> Vec<AnyElement> {
     let id = &t.id;
-    let window_types =
-        div()
-            .flex()
-            .gap(px(4.))
-            .children([WindowType::Popup, WindowType::Normal].map(|window_type| {
-                segment(
-                    format!("window-type-{id}-{}", window_type.as_str()),
-                    window_type.label(),
-                    t.window_type_setting == window_type,
-                    send(state, Command::SetToolWindowType(id.clone(), window_type)),
-                )
-            }));
-    let places = div().flex().gap(px(4.)).children(Place::ALL.map(|place| {
+    let window_types = segments([WindowType::Popup, WindowType::Normal].map(|window_type| {
+        segment(
+            format!("window-type-{id}-{}", window_type.as_str()),
+            window_type.label(),
+            t.window_type_setting == window_type,
+            send(state, Command::SetToolWindowType(id.clone(), window_type)),
+        )
+    }));
+    let places = segments(Place::ALL.map(|place| {
         let key = format!("place-{id}-{}", place.as_str());
         if t.places.contains(&place) {
             segment(
@@ -893,8 +889,8 @@ fn tool_rows(state: &Shared, t: &ToolInfo, hotkey_row: AnyElement) -> Vec<AnyEle
         }
     }));
     vec![
-        setting_row("Window type", None, window_types.into_any_element(), false),
-        setting_row("Place", None, places.into_any_element(), false),
+        setting_row("Window type", None, window_types, false),
+        setting_row("Place", None, places, false),
         setting_row(
             "Focus when shown",
             None,
@@ -930,17 +926,7 @@ fn tool_notification_rows(state: &Shared, t: &ToolInfo, notifier: &Notifier) -> 
             send(state, Command::SetToolNotifications(id.clone(), settings)),
         )
     });
-    rows.push(setting_row(
-        "How they show",
-        None,
-        div()
-            .flex()
-            .flex_none()
-            .gap(px(4.))
-            .children(choices)
-            .into_any_element(),
-        false,
-    ));
+    rows.push(setting_row("How they show", None, segments(choices), false));
     if let Some(settings) = t.notifications {
         let custom = notification_rows(state, id, settings, |settings| {
             Command::SetToolNotifications(id.clone(), Some(settings))
@@ -970,17 +956,7 @@ fn notification_rows(
             send(state, command(NotificationSettings { kind, ..settings })),
         )
     });
-    let mut rows = vec![setting_row(
-        "Shown by",
-        None,
-        div()
-            .flex()
-            .flex_none()
-            .gap(px(4.))
-            .children(kinds)
-            .into_any_element(),
-        false,
-    )];
+    let mut rows = vec![setting_row("Shown by", None, segments(kinds), false)];
     if settings.kind == NotificationType::Sol {
         rows.push(nested(setting_row(
             "Show over full screen",
@@ -1039,7 +1015,7 @@ fn try_notification_row(id: &str, sample: SampleNotification) -> AnyElement {
     let buttons = div()
         .flex()
         .flex_none()
-        .gap(px(4.))
+        .gap(px(8.))
         .child(send("now", "Now", Duration::ZERO))
         .child(send("later", "After 5s", Duration::from_secs(5)));
     setting_row("Try it", None, buttons.into_any_element(), false)

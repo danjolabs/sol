@@ -18,7 +18,7 @@ use serde_json::{Map, Value, json};
 use sol_core::{
     Entry, Notification, Notifies, OwnSettings, Page, PageFactory, Place, Revision, Sound, Tool,
     ToolView, WindowType, notify,
-    ui::{Steps, button, nested, setting_row, stepper, toggle},
+    ui::{Steps, button, nested, rows_with_lines, setting_row, stepper, toggle},
 };
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -730,7 +730,7 @@ impl PomodoroSettings {
 
 impl Render for PomodoroSettings {
     fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
-        div().flex().flex_col().children(match self.part {
+        rows_with_lines(match self.part {
             Part::Timer => self.timer_rows(),
             Part::Notifications => self.notification_rows(),
         })
