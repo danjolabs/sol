@@ -11,7 +11,7 @@ use jiff::{Timestamp, ZonedDateTime};
 use serde_json::{Map, Value, json};
 use sol_core::{
     Entry, Notification, OwnSettings, Place, Revision, Tool, WindowType, notify,
-    ui::{Steps, button, segment, setting_row, stepper},
+    ui::{Steps, segment, setting_row, stepper},
 };
 
 const ID: &str = "hourly-chime";
@@ -149,6 +149,7 @@ pub fn tool() -> Tool {
         page: None,
         start: None,
         while_on: Some(Box::new(move |cx| spawn_clock(clock_schedule.clone(), cx))),
+        notifies: true,
         save: None,
         state: None,
         settings: Some(OwnSettings {
@@ -207,7 +208,7 @@ fn strikes(hour: &mut Timestamp, now: &ZonedDateTime) -> bool {
 
 fn ring(now: &ZonedDateTime, cx: &mut App) {
     let notification = Notification {
-        id: ID,
+        id: ID.into(),
         title: time_label(now).into(),
         body: NAME.into(),
     };
@@ -304,14 +305,6 @@ impl Render for ChimeSettings {
                 "Until",
                 Some("The last hour it rings: 18 includes 6 PM."),
                 until,
-                false,
-            ),
-            setting_row(
-                "Try it",
-                Some("Sends the notification now, whatever the day and hour."),
-                button("hourly-chime-try", "Send now", false, |_, _, cx| {
-                    ring(&ZonedDateTime::now(), cx)
-                }),
                 false,
             ),
         ])

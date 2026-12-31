@@ -90,6 +90,8 @@ pub struct Tool {
     /// Runs while the tool is on: started when it is turned on, or as Sol starts
     /// with it on, and dropped when it is turned off.
     pub while_on: Option<WhileOn>,
+    /// It sends notifications, so Settings offers how they show.
+    pub notifies: bool,
     /// Writes the tool's data to disk if it changed.
     pub save: Option<Save>,
     /// Its part of `state.json`, handed back to it at the next start.

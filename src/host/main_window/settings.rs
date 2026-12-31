@@ -568,99 +568,12 @@ impl SettingsView {
     }
 
     fn notifications(&self) -> impl IntoElement {
-        let state = &self.state;
-        let settings = state.borrow().notifications;
-        let kinds = [
-            (NotificationType::System, "Windows"),
-            (NotificationType::Sol, "Sol"),
-        ]
-        .map(|(kind, label)| {
-            segment(
-                format!("notifications-{label}"),
-                label,
-                settings.kind == kind,
-                send(
-                    state,
-                    Command::SetNotifications(NotificationSettings { kind, ..settings }),
-                ),
-            )
-        });
-        let mut rows = vec![setting_row(
-            "Shown by",
-            Some(match settings.kind {
-                NotificationType::System => {
-                    "Windows applies Do Not Disturb and its full-screen rules, and keeps missed ones."
-                }
-                NotificationType::Sol => {
-                    "A card at the bottom right for 6 seconds. Missed ones aren't kept."
-                }
-            }),
-            div()
-                .flex()
-                .flex_none()
-                .gap(px(4.))
-                .children(kinds)
-                .into_any_element(),
-            false,
-        )];
-        if settings.kind == NotificationType::Sol {
-            let over_full_screen = !settings.over_full_screen;
-            rows.push(setting_row(
-                "Show over full screen",
-                Some("Off: skipped, sound included, while an app, a game or a presentation is full screen."),
-                toggle(
-                    "notifications-over-full-screen".into(),
-                    settings.over_full_screen,
-                    send(
-                        state,
-                        Command::SetNotifications(NotificationSettings {
-                            over_full_screen,
-                            ..settings
-                        }),
-                    ),
-                ),
-                false,
-            ));
-            let during_do_not_disturb = !settings.during_do_not_disturb;
-            rows.push(setting_row(
-                "Show during Do Not Disturb",
-                Some("Off: skipped, sound included. Windows can turn Do Not Disturb on by itself for full-screen apps."),
-                toggle(
-                    "notifications-during-do-not-disturb".into(),
-                    settings.during_do_not_disturb,
-                    send(
-                        state,
-                        Command::SetNotifications(NotificationSettings {
-                            during_do_not_disturb,
-                            ..settings
-                        }),
-                    ),
-                ),
-                false,
-            ));
-        }
-        rows.push(setting_row(
-            "Try it",
-            Some("Sends one in 5 seconds, time enough to switch to a full-screen app."),
-            button("notifications-try", "Send", false, |_, _, cx| {
-                cx.spawn(async move |cx| {
-                    cx.background_executor().timer(Duration::from_secs(5)).await;
-                    cx.update(|cx| {
-                        let notification = Notification {
-                            id: "try",
-                            title: "A notification".into(),
-                            body: "This is how Sol's tools reach you.".into(),
-                        };
-                        notify(notification, cx)
-                    });
-                })
-                .detach();
-            }),
-            false,
-        ));
+        let settings = self.state.borrow().notifications;
+        let mut rows = notification_rows(&self.state, "sol", settings, Command::SetNotifications);
+        rows.push(try_notification_row("sol", sol_identity::NAME));
         section(
             "Notifications",
-            "How Sol's tools reach you, such as the hourly chime.",
+            "How Sol's tools reach you, unless a tool has settings of its own for it.",
             None,
             vec![group(None, None, rows).into_any_element()],
         )
@@ -708,6 +621,10 @@ impl SettingsView {
                         tool_rows(&self.state, tool, self.tool_hotkey_row(tool, cx)),
                     )
                     .into_any_element()
+                }),
+                tool.notifies.then(|| {
+                    let rows = tool_notification_rows(&self.state, tool);
+                    group(Some("Notifications"), None, rows).into_any_element()
                 }),
                 self.own_settings.get(id).map(|view| {
                     let title = format!("{}'s own", tool.name);
@@ -943,6 +860,149 @@ fn tool_rows(state: &Shared, t: &ToolInfo, hotkey_row: AnyElement) -> Vec<AnyEle
         ),
         hotkey_row,
     ]
+}
+
+/// A tool's choice between Sol's notification settings and its own, then its
+/// own if it has them.
+fn tool_notification_rows(state: &Shared, t: &ToolInfo) -> Vec<AnyElement> {
+    let id = &t.id;
+    let sols = state.borrow().notifications;
+    let choices = [
+        ("default", "Default", None),
+        ("custom", "Custom", Some(t.notifications.unwrap_or(sols))),
+    ]
+    .map(|(key, label, settings)| {
+        segment(
+            format!("notifications-{id}-{key}"),
+            label,
+            t.notifications.is_some() == settings.is_some(),
+            send(state, Command::SetToolNotifications(id.clone(), settings)),
+        )
+    });
+    let mut rows = vec![setting_row(
+        "Settings",
+        Some(if t.notifications.is_some() {
+            "For this tool only."
+        } else {
+            "As in General, under Notifications."
+        }),
+        div()
+            .flex()
+            .flex_none()
+            .gap(px(4.))
+            .children(choices)
+            .into_any_element(),
+        false,
+    )];
+    if let Some(settings) = t.notifications {
+        rows.extend(notification_rows(state, id, settings, |settings| {
+            Command::SetToolNotifications(id.clone(), Some(settings))
+        }));
+    }
+    rows.push(try_notification_row(id, &t.name));
+    rows
+}
+
+/// How notifications show, one row per setting; `command` applies a change.
+fn notification_rows(
+    state: &Shared,
+    key: &str,
+    settings: NotificationSettings,
+    command: impl Fn(NotificationSettings) -> Command,
+) -> Vec<AnyElement> {
+    let kinds = [
+        (NotificationType::System, "Windows"),
+        (NotificationType::Sol, "Sol"),
+    ]
+    .map(|(kind, label)| {
+        segment(
+            format!("notifications-{key}-{label}"),
+            label,
+            settings.kind == kind,
+            send(state, command(NotificationSettings { kind, ..settings })),
+        )
+    });
+    let mut rows = vec![setting_row(
+        "Shown by",
+        Some(match settings.kind {
+            NotificationType::System => {
+                "Windows applies Do Not Disturb and its full-screen rules, and keeps missed ones."
+            }
+            NotificationType::Sol => {
+                "A card at the bottom right for 6 seconds. Missed ones aren't kept."
+            }
+        }),
+        div()
+            .flex()
+            .flex_none()
+            .gap(px(4.))
+            .children(kinds)
+            .into_any_element(),
+        false,
+    )];
+    if settings.kind == NotificationType::Sol {
+        rows.push(setting_row(
+            "Show over full screen",
+            Some("Off: skipped, sound included, while an app, a game or a presentation is full screen."),
+            toggle(
+                format!("notifications-{key}-over-full-screen"),
+                settings.over_full_screen,
+                send(
+                    state,
+                    command(NotificationSettings {
+                        over_full_screen: !settings.over_full_screen,
+                        ..settings
+                    }),
+                ),
+            ),
+            false,
+        ));
+        rows.push(setting_row(
+            "Show during Do Not Disturb",
+            Some("Off: skipped, sound included. Windows can turn Do Not Disturb on by itself for full-screen apps."),
+            toggle(
+                format!("notifications-{key}-during-do-not-disturb"),
+                settings.during_do_not_disturb,
+                send(
+                    state,
+                    command(NotificationSettings {
+                        during_do_not_disturb: !settings.during_do_not_disturb,
+                        ..settings
+                    }),
+                ),
+            ),
+            false,
+        ));
+    }
+    rows
+}
+
+/// Sends a notification as the tool `id` would, or with Sol's settings if
+/// there is no such tool.
+fn try_notification_row(id: &str, name: &str) -> AnyElement {
+    let notification = Notification {
+        id: id.to_string().into(),
+        title: name.to_string().into(),
+        body: "This is how its notifications show.".into(),
+    };
+    setting_row(
+        "Try it",
+        Some("Sends one in 5 seconds, time enough to switch to a full-screen app."),
+        button(
+            format!("notifications-{id}-try"),
+            "Send",
+            false,
+            move |_, _, cx| {
+                let notification = notification.clone();
+                cx.spawn(async move |cx| {
+                    cx.background_executor().timer(Duration::from_secs(5)).await;
+                    cx.update(|cx| notify(notification, cx));
+                })
+                .detach();
+            },
+        ),
+        false,
+    )
 }
 
 /// The latest release, and a button to look for it or install it.

@@ -115,6 +115,7 @@ pub fn tool(saved: Option<&Value>) -> Tool {
         page: None,
         start: None,
         while_on: None,
+        notifies: false,
         save: None,
         state: Some(Box::new(
             move || json!({ "url": *saved_state.url.borrow() }),

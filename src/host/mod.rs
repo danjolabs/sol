@@ -130,6 +130,10 @@ pub struct ToolInfo {
     /// It has a view to show in a panel or window; without one it only works in
     /// the background.
     pub has_view: bool,
+    /// It sends notifications.
+    pub notifies: bool,
+    /// How they show; none: as Sol's settings say.
+    pub notifications: Option<NotificationSettings>,
     /// Its view is in its panel or window.
     pub loaded: bool,
     /// Its window, for a `normal` tool.
@@ -160,6 +164,8 @@ impl ToolInfo {
             takes_focus: false,
             enabled: true,
             has_view: tool.view.is_some(),
+            notifies: tool.notifies,
+            notifications: None,
             loaded: false,
             hwnd: None,
             pinned: false,
@@ -362,6 +368,8 @@ pub enum Command {
     },
     SetHideFromCapture(bool),
     SetNotifications(NotificationSettings),
+    /// How a tool's notifications show; none: as Sol's settings say.
+    SetToolNotifications(String, Option<NotificationSettings>),
     /// Whether signing in to Windows starts Sol.
     SetStartAtSignIn(bool),
     /// Whether a tool's panel or window takes the keyboard from the next time it shows.
@@ -541,6 +549,7 @@ impl SolState {
                 p.enabled = on;
             }
             self.own_settings.insert(p.id.clone(), own.own);
+            p.notifications = own.notifications;
             if !p.has_view {
                 continue;
             }
@@ -577,6 +586,7 @@ impl SolState {
                     window_type: t.has_view.then_some(t.window_type_setting),
                     place: t.has_view.then_some(t.place),
                     hotkey: t.hotkey_setting.clone(),
+                    notifications: t.notifications,
                     own: self.own_settings.get(&t.id).cloned().unwrap_or_default(),
                 },
             );
@@ -662,6 +672,7 @@ impl SolState {
                 "takes_focus": p.takes_focus,
                 "enabled": p.enabled,
                 "has_view": p.has_view,
+                "notifications": p.notifications,
                 "loaded": p.loaded,
                 "hotkey": p.hotkey,
                 "hotkey_error": p.hotkey_error,
@@ -1606,6 +1617,13 @@ impl Host {
             Command::SetNotifications(settings) => {
                 let mut s = self.state.borrow_mut();
                 s.notifications = settings;
+                s.save_settings();
+                s.revision.bump();
+            }
+            Command::SetToolNotifications(id, settings) => {
+                let mut s = self.state.borrow_mut();
+                let Some(tool) = s.tool_mut(&id) else { return };
+                tool.notifications = settings;
                 s.save_settings();
                 s.revision.bump();
             }

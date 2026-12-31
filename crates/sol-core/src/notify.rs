@@ -7,9 +7,9 @@ use gpui_kit::{App, Global, SharedString};
 
 #[derive(Clone, Debug)]
 pub struct Notification {
-    /// Whose it is. A new one replaces the last with the same id instead of
-    /// piling up.
-    pub id: &'static str,
+    /// The id of the tool that sends it. A new one replaces the tool's last
+    /// instead of piling up.
+    pub id: SharedString,
     pub title: SharedString,
     pub body: SharedString,
 }

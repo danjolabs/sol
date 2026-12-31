@@ -314,6 +314,7 @@ pub fn tool() -> Tool {
         }),
         start: Some(Box::new(move |cx| spawn_clock(timer, cx))),
         while_on: None,
+        notifies: false,
         save: None,
         state: None,
         settings: Some(OwnSettings {

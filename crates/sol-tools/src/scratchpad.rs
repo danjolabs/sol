@@ -42,6 +42,7 @@ pub fn tool() -> Tool {
         }),
         start: None,
         while_on: None,
+        notifies: false,
         save: Some(Box::new(move || Ok(store.borrow_mut().save()?))),
         state: None,
         settings: None,

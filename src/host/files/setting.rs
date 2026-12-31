@@ -85,6 +85,9 @@ pub struct ToolSettings {
     /// (a `popup` tool still comes with its panel's). Edited here, applied on restart.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub hotkey: Option<String>,
+    /// How its notifications show. Unset: as Sol's `notifications` say.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub notifications: Option<NotificationSettings>,
     /// The tool's own settings: any other key.
     #[serde(flatten)]
     pub own: Map<String, Value>,
@@ -289,6 +292,7 @@ mod tests {
             "scratchpad".into(),
             ToolSettings {
                 own: Map::new(),
+                notifications: None,
                 enabled: Some(true),
                 focus: Some(false),
                 window_type: Some(WindowType::Popup),
@@ -339,6 +343,21 @@ mod tests {
                 during_do_not_disturb: true,
             }
         );
+    }
+
+    #[test]
+    fn reads_a_tools_own_notification_settings() {
+        let file: SettingsFile = serde_json::from_str(
+            r#"{ "tools": { "pomodoro": { "notifications": { "type": "sol" } }, "hourly-chime": {} } }"#,
+        )
+        .unwrap();
+        let pomodoro = &file.tools["pomodoro"];
+        assert_eq!(
+            pomodoro.notifications.map(|n| n.kind),
+            Some(NotificationType::Sol)
+        );
+        assert!(pomodoro.own.is_empty());
+        assert_eq!(file.tools["hourly-chime"].notifications, None);
     }
 
     #[test]
