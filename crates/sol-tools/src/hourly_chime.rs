@@ -11,7 +11,7 @@ use jiff::{Timestamp, ZonedDateTime};
 use serde_json::{Map, Value, json};
 use sol_core::{
     Entry, Notification, OwnSettings, Place, Revision, Sound, Tool, WindowType, notify,
-    ui::{Steps, segment, setting_row, sound_row, stepper},
+    ui::{Steps, button, dropdown, segment, setting_row, stepper, toggle},
 };
 
 const ID: &str = "hourly-chime";
@@ -34,13 +34,12 @@ const DAYS: [(&str, &str); 7] = [
 const DAYS_KEY: &str = "days";
 const FROM_KEY: &str = "from_hour";
 const UNTIL_KEY: &str = "until_hour";
+const SOUND_ENABLED_KEY: &str = "sound_enabled";
 const SOUND_KEY: &str = "sound";
 const LAST_HOUR: u8 = 23;
-const SOUNDS: [Sound; 4] = [
-    Sound::None,
-    Sound::System,
-    Sound::Westminster,
-    Sound::Strike,
+const SOUNDS: [(Sound, &str); 2] = [
+    (Sound::Westminster, "Westminster"),
+    (Sound::Strike, "Strike"),
 ];
 
 /// When it rings, and how.
@@ -52,6 +51,7 @@ struct Schedule {
     /// after `until`.
     from: u8,
     until: u8,
+    sound_enabled: bool,
     sound: Sound,
 }
 
@@ -61,6 +61,7 @@ impl Default for Schedule {
             days: [true, true, true, true, true, false, false],
             from: 9,
             until: 18,
+            sound_enabled: true,
             sound: Sound::Westminster,
         }
     }
@@ -99,11 +100,18 @@ impl Schedule {
         if let Some(until) = hour(UNTIL_KEY) {
             self.set_until(until);
         }
-        if let Some(sound) = values.get(SOUND_KEY)
-            && let Ok(sound) = serde_json::from_value(sound.clone())
-        {
-            self.sound = sound;
+        if let Some(enabled) = values.get(SOUND_ENABLED_KEY).and_then(Value::as_bool) {
+            self.sound_enabled = enabled;
         }
+        if let Some(value) = values.get(SOUND_KEY)
+            && let Some((sound, _)) = SOUNDS.iter().find(|(sound, _)| json!(sound) == *value)
+        {
+            self.sound = *sound;
+        }
+    }
+
+    fn played_sound(&self) -> Option<Sound> {
+        self.sound_enabled.then_some(self.sound)
     }
 
     fn values(&self) -> Map<String, Value> {
@@ -116,6 +124,7 @@ impl Schedule {
             (DAYS_KEY.into(), json!(days)),
             (FROM_KEY.into(), json!(self.from)),
             (UNTIL_KEY.into(), json!(self.until)),
+            (SOUND_ENABLED_KEY.into(), json!(self.sound_enabled)),
             (SOUND_KEY.into(), json!(self.sound)),
         ])
     }
@@ -136,7 +145,14 @@ impl Schedule {
             },
             FROM_KEY: hour(default.from, "The first hour it rings"),
             UNTIL_KEY: hour(default.until, "The last hour it rings, included"),
-            SOUND_KEY: { "enum": SOUNDS, "default": default.sound, "description": "Its sound" },
+            SOUND_ENABLED_KEY: {
+                "type": "boolean", "default": default.sound_enabled, "description": "Ring with a sound"
+            },
+            SOUND_KEY: {
+                "enum": SOUNDS.map(|(sound, _)| sound),
+                "default": default.sound,
+                "description": "The sound"
+            },
         })
     }
 }
@@ -167,7 +183,10 @@ pub fn tool() -> Tool {
         start: None,
         while_on: Some(Box::new(move |cx| spawn_clock(clock_schedule.clone(), cx))),
         sample_notification: Some(Rc::new(move || {
-            announcement(&ZonedDateTime::now(), sample_schedule.borrow().sound)
+            announcement(
+                &ZonedDateTime::now(),
+                sample_schedule.borrow().played_sound(),
+            )
         })),
         save: None,
         state: None,
@@ -194,7 +213,7 @@ fn spawn_clock(schedule: Shared, cx: &mut App) -> Task<()> {
                 .await;
             now = ZonedDateTime::now();
             if strikes(&mut hour, &now) && schedule.borrow().includes(&now) {
-                let announcement = announcement(&now, schedule.borrow().sound);
+                let announcement = announcement(&now, schedule.borrow().played_sound());
                 cx.update(|cx| notify(announcement, cx));
             }
         }
@@ -226,7 +245,7 @@ fn strikes(hour: &mut Timestamp, now: &ZonedDateTime) -> bool {
     std::mem::replace(hour, current) != current && now.minute() == 0
 }
 
-fn announcement(now: &ZonedDateTime, sound: Sound) -> Notification {
+fn announcement(now: &ZonedDateTime, sound: Option<Sound>) -> Notification {
     Notification {
         id: ID.into(),
         title: time_label(now).into(),
@@ -313,19 +332,17 @@ impl Render for ChimeSettings {
             Schedule::set_until,
             cx,
         );
-        let view = cx.entity();
-        let sound = sound_row(
-            "hourly-chime-sound",
-            "Sound",
-            &SOUNDS,
-            schedule.sound,
-            move |sound, cx| {
-                view.update(cx, |this, cx| {
-                    this.change(|schedule| schedule.sound = sound, cx)
-                })
-            },
+        let sound = toggle(
+            format!("{ID}-{SOUND_ENABLED_KEY}"),
+            schedule.sound_enabled,
+            cx.listener(|this, _, _, cx| {
+                this.change(
+                    |schedule| schedule.sound_enabled = !schedule.sound_enabled,
+                    cx,
+                )
+            }),
         );
-        div().flex().flex_col().children([
+        let mut rows = vec![
             setting_row("Days", None, days.into_any_element(), false),
             setting_row(
                 "From",
@@ -339,8 +356,34 @@ impl Render for ChimeSettings {
                 until,
                 false,
             ),
-            sound,
-        ])
+            setting_row("Sound", None, sound, false),
+        ];
+        if schedule.sound_enabled {
+            let view = cx.entity();
+            let picked = schedule.sound;
+            let choice = div()
+                .flex()
+                .flex_none()
+                .gap(px(4.))
+                .child(button(
+                    format!("{ID}-{SOUND_KEY}-play"),
+                    "Play",
+                    false,
+                    move |_, _, _| picked.play(),
+                ))
+                .child(dropdown(
+                    &format!("{ID}-{SOUND_KEY}"),
+                    &SOUNDS,
+                    picked,
+                    move |sound, cx| {
+                        view.update(cx, |this, cx| {
+                            this.change(|schedule| schedule.sound = sound, cx)
+                        })
+                    },
+                ));
+            rows.push(setting_row("Chime", None, choice.into_any_element(), false));
+        }
+        div().flex().flex_col().children(rows)
     }
 }
 
@@ -422,6 +465,7 @@ mod tests {
             days: [false, true, false, false, false, false, true],
             from: 20,
             until: 22,
+            sound_enabled: false,
             sound: Sound::Strike,
         };
         let mut loaded = Schedule::default();
@@ -430,5 +474,14 @@ mod tests {
         let mut untouched = Schedule::default();
         untouched.load(&Map::new());
         assert_eq!(untouched, Schedule::default());
+    }
+
+    #[test]
+    fn keeps_its_sound_if_settings_name_another() {
+        let mut schedule = Schedule::default();
+        schedule.load(&Map::from_iter([(SOUND_KEY.into(), json!("ping"))]));
+        assert_eq!(schedule.sound, Sound::Westminster);
+        schedule.load(&Map::from_iter([(SOUND_KEY.into(), json!("strike"))]));
+        assert_eq!(schedule.sound, Sound::Strike);
     }
 }

@@ -18,7 +18,7 @@ use serde_json::{Map, Value, json};
 use sol_core::{
     Entry, Notification, OwnSettings, Page, Place, Revision, Sound, Tool, ToolView, WindowType,
     notify,
-    ui::{Steps, setting_row, sound_row, stepper, toggle},
+    ui::{Steps, button, setting_row, stepper, toggle},
 };
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -54,9 +54,8 @@ struct Config {
     long_break: Duration,
     rounds_before_long: u32,
     chime: bool,
-    /// As focus starts, and as a break does.
-    focus_sound: Sound,
-    break_sound: Sound,
+    /// Whether each phase starts with its sound, in the order of [`PHASES`].
+    sounds: [bool; 3],
 }
 
 impl Default for Config {
@@ -67,8 +66,7 @@ impl Default for Config {
             long_break: Duration::ZERO,
             rounds_before_long: 0,
             chime: true,
-            focus_sound: Sound::Focus,
-            break_sound: Sound::Break,
+            sounds: [true; 3],
         };
         for number in NUMBERS {
             config.set(number, number.default);
@@ -126,14 +124,28 @@ const NUMBERS: [Number; 4] = [
 
 const ID: &str = "pomodoro";
 const CHIME_KEY: &str = "chime";
-const FOCUS_SOUND_KEY: &str = "focus_sound";
-const BREAK_SOUND_KEY: &str = "break_sound";
-const SOUNDS: [Sound; 5] = [
-    Sound::None,
-    Sound::System,
-    Sound::Focus,
-    Sound::Break,
-    Sound::Ping,
+
+/// Each phase with its sound, and that setting's key in `settings.json` and
+/// name in Settings.
+const PHASES: [(Phase, Sound, &str, &str); 3] = [
+    (
+        Phase::Work,
+        Sound::Focus,
+        "focus_sound",
+        "Sound as focus starts",
+    ),
+    (
+        Phase::ShortBreak,
+        Sound::ShortBreak,
+        "short_break_sound",
+        "Sound as a short break starts",
+    ),
+    (
+        Phase::LongBreak,
+        Sound::LongBreak,
+        "long_break_sound",
+        "Sound as a long break starts",
+    ),
 ];
 
 impl Config {
@@ -167,16 +179,17 @@ impl Config {
         if let Some(chime) = values.get(CHIME_KEY).and_then(Value::as_bool) {
             self.chime = chime;
         }
-        let sound = |key| {
-            let sound = values.get(key)?;
-            serde_json::from_value(sound.clone()).ok()
-        };
-        if let Some(sound) = sound(FOCUS_SOUND_KEY) {
-            self.focus_sound = sound;
+        for (on, (_, _, key, _)) in self.sounds.iter_mut().zip(PHASES) {
+            if let Some(value) = values.get(key).and_then(Value::as_bool) {
+                *on = value;
+            }
         }
-        if let Some(sound) = sound(BREAK_SOUND_KEY) {
-            self.break_sound = sound;
-        }
+    }
+
+    /// The sound a phase starts with, if it is on.
+    fn sound(&self, phase: Phase) -> Option<Sound> {
+        let index = PHASES.iter().position(|(other, ..)| *other == phase)?;
+        self.sounds[index].then_some(PHASES[index].1)
     }
 
     fn values(&self) -> Map<String, Value> {
@@ -185,8 +198,9 @@ impl Config {
             .map(|&n| (n.key.to_string(), json!(self.get(n))))
             .collect();
         values.insert(CHIME_KEY.into(), json!(self.chime));
-        values.insert(FOCUS_SOUND_KEY.into(), json!(self.focus_sound));
-        values.insert(BREAK_SOUND_KEY.into(), json!(self.break_sound));
+        for (on, (_, _, key, _)) in self.sounds.iter().zip(PHASES) {
+            values.insert(key.into(), json!(on));
+        }
         values
     }
 
@@ -204,22 +218,10 @@ impl Config {
             CHIME_KEY.into(),
             json!({ "type": "boolean", "default": true, "description": "Notify when a phase ends" }),
         );
-        let default = Self::default();
-        for (key, sound, description) in [
-            (
-                FOCUS_SOUND_KEY,
-                default.focus_sound,
-                "The sound as focus starts",
-            ),
-            (
-                BREAK_SOUND_KEY,
-                default.break_sound,
-                "The sound as a break starts",
-            ),
-        ] {
+        for (_, _, key, name) in PHASES {
             keys.insert(
                 key.into(),
-                json!({ "enum": SOUNDS, "default": sound, "description": description }),
+                json!({ "type": "boolean", "default": true, "description": name }),
             );
         }
         Value::Object(keys)
@@ -288,10 +290,7 @@ impl Pomodoro {
             id: ID.into(),
             title: self.phase.label().into(),
             body: format!("{minutes} min · Round {round} of {rounds}").into(),
-            sound: match self.phase {
-                Phase::Work => self.config.focus_sound,
-                Phase::ShortBreak | Phase::LongBreak => self.config.break_sound,
-            },
+            sound: self.config.sound(self.phase),
         }
     }
 
@@ -677,28 +676,31 @@ impl Render for PomodoroSettings {
             }),
             false,
         ));
-        for (key, name, sound, set) in [
-            (
-                FOCUS_SOUND_KEY,
-                "Sound as focus starts",
-                config.focus_sound,
-                (|config, sound| config.focus_sound = sound) as fn(&mut Config, Sound),
-            ),
-            (
-                BREAK_SOUND_KEY,
-                "Sound as a break starts",
-                config.break_sound,
-                |config, sound| config.break_sound = sound,
-            ),
-        ] {
-            let (timer, changed) = (self.timer.clone(), self.changed.clone());
-            rows.push(sound_row(
-                &format!("pomodoro-{key}"),
-                name,
-                &SOUNDS,
-                sound,
-                move |sound, _| Self::change(&timer, &changed, |config| set(config, sound)),
-            ));
+        if config.chime {
+            for (index, (_, sound, key, name)) in PHASES.into_iter().enumerate() {
+                let (timer, changed) = (self.timer.clone(), self.changed.clone());
+                let control = div()
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .gap(px(12.))
+                    .child(button(
+                        format!("pomodoro-{key}-play"),
+                        "Play",
+                        false,
+                        move |_, _, _| sound.play(),
+                    ))
+                    .child(toggle(
+                        format!("pomodoro-{key}"),
+                        config.sounds[index],
+                        move |_, _, _| {
+                            Self::change(&timer, &changed, |config| {
+                                config.sounds[index] = !config.sounds[index]
+                            })
+                        },
+                    ));
+                rows.push(setting_row(name, None, control.into_any_element(), false));
+            }
         }
         div().flex().flex_col().children(rows)
     }
@@ -719,27 +721,25 @@ mod tests {
         let announcement = pomodoro.announcement();
         assert_eq!(announcement.title.as_ref(), "Short break");
         assert_eq!(announcement.body.as_ref(), "5 min · Round 1 of 4");
-        assert_eq!(announcement.sound, Sound::Break);
+        assert_eq!(announcement.sound, Some(Sound::ShortBreak));
         pomodoro.advance();
         let announcement = pomodoro.announcement();
         assert_eq!(announcement.title.as_ref(), "Focus");
         assert_eq!(announcement.body.as_ref(), "25 min · Round 2 of 4");
-        assert_eq!(announcement.sound, Sound::Focus);
+        assert_eq!(announcement.sound, Some(Sound::Focus));
     }
 
     #[test]
     fn sound_settings_round_trip() {
         let config = Config {
-            focus_sound: Sound::Ping,
-            break_sound: Sound::None,
+            sounds: [true, false, true],
             ..Config::default()
         };
         let mut loaded = Config::default();
         loaded.load(&config.values());
-        assert_eq!(loaded.focus_sound, Sound::Ping);
-        assert_eq!(loaded.break_sound, Sound::None);
-        loaded.load(&Map::from_iter([(FOCUS_SOUND_KEY.into(), json!("gone"))]));
-        assert_eq!(loaded.focus_sound, Sound::Ping);
+        assert_eq!(loaded.sound(Phase::Work), Some(Sound::Focus));
+        assert_eq!(loaded.sound(Phase::ShortBreak), None);
+        assert_eq!(loaded.sound(Phase::LongBreak), Some(Sound::LongBreak));
     }
 
     #[test]

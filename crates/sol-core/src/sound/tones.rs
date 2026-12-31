@@ -65,8 +65,8 @@ const G5: f32 = 783.99;
 const A5: f32 = 880.;
 const C6: f32 = 1046.5;
 
-/// A sound's samples, one channel at [`RATE`]; none for one that isn't Sol's.
-pub fn samples(sound: Sound) -> Option<Vec<f32>> {
+/// A sound's samples, one channel at [`RATE`].
+pub fn samples(sound: Sound) -> Vec<f32> {
     let bell = |hz, at, length| Note {
         hz,
         at,
@@ -81,7 +81,6 @@ pub fn samples(sound: Sound) -> Option<Vec<f32>> {
         ring,
     };
     let (voice, notes) = match sound {
-        Sound::None | Sound::System => return None,
         Sound::Westminster => (
             ROD,
             vec![
@@ -92,17 +91,26 @@ pub fn samples(sound: Sound) -> Option<Vec<f32>> {
             ],
         ),
         Sound::Strike => (ROD, vec![rod(E3, 0., 0.65, 2.)]),
-        Sound::Focus => (
+        Sound::ShortBreak => (
             BELL,
             vec![bell(C5, 0., 0.7), bell(E5, 0.13, 0.7), bell(G5, 0.26, 1.2)],
         ),
-        Sound::Break => (
+        Sound::LongBreak => (
+            BELL,
+            vec![
+                bell(C5, 0., 0.7),
+                bell(E5, 0.13, 0.7),
+                bell(G5, 0.26, 0.7),
+                bell(C6, 0.39, 1.2),
+            ],
+        ),
+        Sound::Focus => (
             BELL,
             vec![bell(G5, 0., 0.9), bell(E5, 0.2, 0.9), bell(C5, 0.4, 1.5)],
         ),
         Sound::Ping => (BELL, vec![bell(A5, 0., 0.5), bell(C6, 0.09, 0.9)]),
     };
-    Some(render(&voice, &notes))
+    render(&voice, &notes)
 }
 
 fn render(voice: &Voice, notes: &[Note]) -> Vec<f32> {
@@ -141,10 +149,11 @@ mod tests {
             Sound::Westminster,
             Sound::Strike,
             Sound::Focus,
-            Sound::Break,
+            Sound::ShortBreak,
+            Sound::LongBreak,
             Sound::Ping,
         ] {
-            let samples = samples(sound).unwrap();
+            let samples = samples(sound);
             let seconds = samples.len() as f32 / RATE.get() as f32;
             assert!((0.5..=3.).contains(&seconds), "{sound:?}: {seconds} s");
             assert!(samples[0].abs() < 0.001, "{sound:?} starts with a click");
@@ -152,11 +161,5 @@ mod tests {
             assert!(last.abs() < 0.001, "{sound:?} ends with a click");
             assert!(samples.iter().all(|s| s.abs() <= 0.501), "{sound:?}");
         }
-    }
-
-    #[test]
-    fn makes_only_sols_sounds() {
-        assert!(samples(Sound::None).is_none());
-        assert!(samples(Sound::System).is_none());
     }
 }

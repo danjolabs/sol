@@ -578,7 +578,7 @@ impl SettingsView {
             id: "sol".into(),
             title: sol_identity::NAME.into(),
             body: "This is how its tools' notifications show.".into(),
-            sound: Sound::System,
+            sound: Some(Sound::Ping),
         };
         rows.push(try_notification_row("sol", Rc::new(sample)));
         section(

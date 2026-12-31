@@ -14,7 +14,7 @@ use gpui_kit::{
     ParentElement as _, Pixels, Render, SharedString, StatefulInteractiveElement as _, Styled as _,
     Window, WindowOptions, canvas, div, px, relative, rgb,
 };
-use sol_core::{Notification, Sound, set_notifier, ui::theme};
+use sol_core::{Notification, set_notifier, ui::theme};
 
 use super::{
     Shared, files::setting::NotificationType, panel_options, pointer_over, tool_window::icon_button,
@@ -112,16 +112,11 @@ pub fn install(state: Shared, cx: &mut App) {
 
 fn show_system(state: &Shared, notification: Notification, cx: &mut App) {
     let sending = cx.background_executor().spawn(async move {
-        // Windows takes only its own sounds from an app that isn't packaged.
-        let silent = notification.sound != Sound::System;
-        toast::show(
-            &notification.id,
-            &notification.title,
-            &notification.body,
-            silent,
-        )?;
-        if silent && !toast::do_not_disturb() {
-            notification.sound.play();
+        toast::show(&notification.id, &notification.title, &notification.body)?;
+        if let Some(sound) = notification.sound
+            && !toast::do_not_disturb()
+        {
+            sound.play();
         }
         Ok::<(), String>(())
     });
@@ -138,7 +133,9 @@ fn show_system(state: &Shared, notification: Notification, cx: &mut App) {
 
 fn show_card(state: &Shared, cards: &Rc<Cards>, notification: Notification, cx: &mut App) {
     let number = cards.add(notification.id.clone());
-    notification.sound.play();
+    if let Some(sound) = notification.sound {
+        sound.play();
+    }
     let options = WindowOptions {
         app_id: Some(sol_identity::APP_ID.into()),
         ..panel_options(cx)

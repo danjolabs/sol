@@ -1,58 +1,35 @@
-//! The sounds a notification can make: Windows' own, or one of Sol's, which
-//! `tones.rs` makes from sine waves.
+//! The sounds a notification can make. `tones.rs` makes them from sine waves.
 
 mod tones;
 
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
+#[serde(rename_all = "snake_case")]
 pub enum Sound {
-    None,
-    /// The system's notification sound.
-    System,
     /// Four notes of the Westminster chimes.
     Westminster,
     /// One low strike of a clock.
     Strike,
-    /// Three rising notes.
+    /// Three falling notes: back to work.
     Focus,
-    /// Three falling notes.
-    Break,
+    /// Three rising notes.
+    ShortBreak,
+    /// The short break's, and a fourth.
+    LongBreak,
     /// Two short, high notes.
     Ping,
 }
 
 impl Sound {
-    /// As Settings shows it.
-    pub fn label(self) -> &'static str {
-        match self {
-            Sound::None => "None",
-            Sound::System => "Windows",
-            Sound::Westminster => "Westminster",
-            Sound::Strike => "Strike",
-            Sound::Focus => "Focus",
-            Sound::Break => "Break",
-            Sound::Ping => "Ping",
-        }
-    }
-
     /// Plays it and returns at once. Sounds can overlap.
     pub fn play(self) {
-        match self {
-            Sound::None => {}
-            Sound::System => play_system(),
-            sound => {
-                // The audio device stays open only while something plays.
-                std::thread::spawn(move || {
-                    if let Some(samples) = tones::samples(sound)
-                        && let Err(error) = play_samples(samples)
-                    {
-                        eprintln!("sol: {} not played: {error}", sound.label());
-                    }
-                });
+        // The audio device stays open only while something plays.
+        std::thread::spawn(move || {
+            if let Err(error) = play_samples(tones::samples(self)) {
+                eprintln!("sol: {self:?} not played: {error}");
             }
-        }
+        });
     }
 }
 
@@ -70,16 +47,4 @@ fn play_samples(samples: Vec<f32>) -> Result<(), rodio::DeviceSinkError> {
     // The last samples are handed over by then, but not all heard yet.
     std::thread::sleep(Duration::from_millis(200));
     Ok(())
-}
-
-/// Silent off Windows.
-fn play_system() {
-    #[cfg(windows)]
-    {
-        use windows_sys::Win32::Media::Audio::{PlaySoundW, SND_ALIAS, SND_ASYNC};
-        let name: Vec<u16> = "Notification.Default\0".encode_utf16().collect();
-        unsafe {
-            PlaySoundW(name.as_ptr(), std::ptr::null_mut(), SND_ALIAS | SND_ASYNC);
-        }
-    }
 }

@@ -6731,7 +6731,6 @@ dependencies = [
  "serde",
  "serde_json",
  "sol-identity",
- "windows-sys 0.101.0",
 ]
 
 [[package]]

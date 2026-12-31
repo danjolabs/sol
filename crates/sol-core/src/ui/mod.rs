@@ -7,14 +7,17 @@ pub mod theme;
 use std::{cell::Cell, rc::Rc};
 
 use gpui_kit::{
-    AnyElement, AnyView, App, AppContext as _, Bounds, ClickEvent, Context, CursorStyle,
+    Anchor, AnyElement, AnyView, App, AppContext as _, Bounds, ClickEvent, Context, CursorStyle,
     DragMoveEvent, EmptyView, FontWeight, InteractiveElement as _, IntoElement, MouseButton,
     MouseDownEvent, ParentElement as _, Pixels, Render, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Window, canvas, div, prelude::FluentBuilder as _,
+    StatefulInteractiveElement as _, Styled as _, Window,
+    base::{Button, Popover},
+    canvas, div,
+    prelude::FluentBuilder as _,
     px, rgb, rgba,
 };
 
-use crate::Sound;
+const DROPDOWN_WIDTH: f32 = 132.;
 
 /// Rows in a rounded box, under an optional title and hint.
 pub fn group(
@@ -359,36 +362,71 @@ pub fn segment(
         .into_any_element()
 }
 
-/// A setting that picks a sound, with a button that plays the picked one.
-pub fn sound_row(
+/// A button that shows the picked choice and opens the list of them.
+pub fn dropdown<T: Copy + PartialEq + 'static>(
     id: &str,
-    name: &str,
-    choices: &[Sound],
-    picked: Sound,
-    on_pick: impl Fn(Sound, &mut App) + 'static,
+    choices: &'static [(T, &'static str)],
+    picked: T,
+    on_pick: impl Fn(T, &mut App) + 'static,
 ) -> AnyElement {
-    let on_pick = Rc::new(on_pick);
-    let control = div()
+    let caption = choices
+        .iter()
+        .find(|(choice, _)| *choice == picked)
+        .map_or("", |(_, label)| label);
+    let trigger = Button::new(SharedString::from(format!("{id}-button")))
+        .w(px(DROPDOWN_WIDTH))
+        .h(px(28.))
+        .px(px(10.))
         .flex()
-        .flex_none()
-        .gap(px(4.))
         .items_center()
-        .children(choices.iter().map(|&sound| {
-            let on_pick = on_pick.clone();
-            segment(
-                format!("{id}-{}", sound.label()),
-                sound.label(),
-                sound == picked,
-                move |_, _, cx| on_pick(sound, cx),
-            )
-        }))
-        .child(button(
-            format!("{id}-play"),
-            "Play",
-            false,
-            move |_, _, _| picked.play(),
-        ));
-    setting_row(name, None, control.into_any_element(), false)
+        .justify_between()
+        .rounded(px(6.))
+        .border_1()
+        .border_color(rgb(theme::BORDER))
+        .bg(rgb(theme::BACKGROUND))
+        .text_size(px(12.))
+        .text_color(rgb(theme::FOREGROUND))
+        .child(caption)
+        .child(div().text_color(rgb(theme::DIM)).child("▾"));
+    let on_pick = Rc::new(on_pick);
+    let item_id = id.to_string();
+    Popover::new(SharedString::from(id.to_string()))
+        .anchor(Anchor::TopRight)
+        .offset(px(4.))
+        .trigger(trigger)
+        .content(move |_, _, cx| {
+            let popover = cx.entity();
+            div()
+                .w(px(DROPDOWN_WIDTH))
+                .p(px(4.))
+                .flex()
+                .flex_col()
+                .rounded(px(8.))
+                .border_1()
+                .border_color(rgb(theme::BORDER))
+                .bg(rgb(theme::BACKGROUND))
+                .shadow_md()
+                .children(choices.iter().enumerate().map(|(index, &(choice, label))| {
+                    let (popover, on_pick) = (popover.clone(), on_pick.clone());
+                    div()
+                        .id(SharedString::from(format!("{item_id}-{index}")))
+                        .h(px(26.))
+                        .px(px(8.))
+                        .flex()
+                        .items_center()
+                        .rounded(px(5.))
+                        .text_size(px(12.))
+                        .text_color(rgb(theme::FOREGROUND))
+                        .when(choice == picked, |el| el.bg(rgba(theme::SELECTED)))
+                        .hover(|style| style.bg(rgb(theme::RAISED)))
+                        .on_click(move |_, window, cx| {
+                            popover.update(cx, |popover, cx| popover.dismiss(window, cx));
+                            on_pick(choice, cx);
+                        })
+                        .child(label)
+                }))
+        })
+        .into_any_element()
 }
 
 /// A place the tool doesn't allow: shown, greyed out, not clickable.

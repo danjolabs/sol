@@ -14,7 +14,8 @@ pub struct Notification {
     pub id: SharedString,
     pub title: SharedString,
     pub body: SharedString,
-    pub sound: Sound,
+    /// None: silent.
+    pub sound: Option<Sound>,
 }
 
 type Show = dyn Fn(Notification, &mut App);

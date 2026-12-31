@@ -1,5 +1,5 @@
-//! Windows' own notifications (toasts). Sent here rather than through GPUI,
-//! which makes them silent: Windows' sound follows Do Not Disturb by itself.
+//! Windows' own notifications (toasts), always silent: Windows takes only its
+//! own sounds from an app that isn't packaged.
 
 #[cfg(windows)]
 mod imp {
@@ -13,11 +13,10 @@ mod imp {
     use windows_sys::Win32::System::Registry::{HKEY_CURRENT_USER, REG_SZ, RegSetKeyValueW};
 
     /// Shows a notification in place of the last one with the same `tag` (at
-    /// most 64 characters), with Windows' sound unless `silent`. Can wait on
-    /// Windows, so not for the main thread.
-    pub fn show(tag: &str, title: &str, body: &str, silent: bool) -> Result<(), String> {
+    /// most 64 characters). Can wait on Windows, so not for the main thread.
+    pub fn show(tag: &str, title: &str, body: &str) -> Result<(), String> {
         register()?;
-        send(tag, title, body, silent).map_err(|error| error.to_string())
+        send(tag, title, body).map_err(|error| error.to_string())
     }
 
     /// Whether Windows holds notifications back. False if it doesn't say, as
@@ -28,7 +27,7 @@ mod imp {
             .is_ok_and(|mode| mode != ToastNotificationMode::Unrestricted)
     }
 
-    fn send(tag: &str, title: &str, body: &str, silent: bool) -> windows::core::Result<()> {
+    fn send(tag: &str, title: &str, body: &str) -> windows::core::Result<()> {
         // A title over a text.
         let document =
             ToastNotificationManager::GetTemplateContent(ToastTemplateType::ToastText02)?;
@@ -37,11 +36,9 @@ mod imp {
             let node = document.CreateTextNode(&HSTRING::from(text))?;
             texts.Item(index as u32)?.AppendChild(&node)?;
         }
-        if silent {
-            let audio = document.CreateElement(h!("audio"))?;
-            audio.SetAttribute(h!("silent"), h!("true"))?;
-            document.DocumentElement()?.AppendChild(&audio)?;
-        }
+        let audio = document.CreateElement(h!("audio"))?;
+        audio.SetAttribute(h!("silent"), h!("true"))?;
+        document.DocumentElement()?.AppendChild(&audio)?;
         let toast = ToastNotification::CreateToastNotification(&document)?;
         toast.SetTag(&HSTRING::from(tag))?;
         ToastNotificationManager::CreateToastNotifierWithId(&HSTRING::from(APP_ID))?.Show(&toast)
@@ -70,7 +67,7 @@ mod imp {
 
 #[cfg(not(windows))]
 mod imp {
-    pub fn show(_: &str, _: &str, _: &str, _: bool) -> Result<(), String> {
+    pub fn show(_: &str, _: &str, _: &str) -> Result<(), String> {
         Err("system notifications are Windows-only".into())
     }
     pub fn do_not_disturb() -> bool {
